@@ -114,6 +114,7 @@ import coil.ImageLoader
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import com.applemusicktv.data.network.LyricLine
+import com.applemusicktv.data.network.displayTranslations
 import com.applemusicktv.data.network.LyricWord
 import com.applemusicktv.ui.viewmodel.NavigationViewModel
 import com.applemusicktv.ui.viewmodel.NowPlayingBackground
@@ -164,8 +165,8 @@ fun NowPlayingScreen(
     val playbackState by playerVm.state.collectAsState()
     val artworkCentered by playerVm.artworkCentered.collectAsState()
     val state = playbackState.stationPresentation()
-    val displayedLyrics = annotatedLyrics(playerVm, state.currentSong?.id, state.lyrics,
-        state.translationTarget, state.showReadings)
+    val displayedLyrics = annotatedLyrics(state.currentSong?.id, state.lyrics,
+        state.showAppleTranslation, state.showReadings)
     val fontState = com.applemusicktv.ui.theme.LocalAppFontState.current
     val song = state.currentSong
     val toggleCount by navVm.toggleQueue.collectAsState()
@@ -1901,7 +1902,7 @@ internal fun LyricLineRow(
                     val bgTargetScale = if (bgLive) 1.08f else 0.93f
                     val bgScale by animateFloatAsState(bgTargetScale, tween(375), label = "bgScale")
 
-                    Box(
+                    Column(
                         Modifier.graphicsLayer {
                             scaleX = bgScale; scaleY = bgScale
                             transformOrigin = androidx.compose.ui.graphics.TransformOrigin(0f, 0.5f)
@@ -1926,6 +1927,10 @@ internal fun LyricLineRow(
                                     color = Color.White.copy(alpha = if (!isActive || bgLive) 1f else 0.40f),
                                 ),
                             )
+                        }
+                        if (line.backgroundAnnotation.isNotEmpty()) {
+                            Text(line.backgroundAnnotation, color = Color.White.copy(alpha = .70f),
+                                fontSize = (15f * fontScale).sp, lineHeight = (20f * fontScale).sp)
                         }
                     }
                 }
@@ -2254,16 +2259,11 @@ private fun LyricAnnotation(line: LyricLine, scale: Float) {
 }
 
 @Composable
-private fun annotatedLyrics(vm: PlayerViewModel, id: String?, lines: List<LyricLine>,
-                            target: String, readings: Boolean): List<LyricLine> {
-    if (id == null || lines.isEmpty() || (target.isEmpty() && !readings)) return lines
+private fun annotatedLyrics(id: String?, lines: List<LyricLine>,
+                            showTranslation: Boolean, readings: Boolean): List<LyricLine> {
+    if (id == null || lines.isEmpty() || (!showTranslation && !readings)) return lines
     return key(id, lines) {
         val texts = remember { lines.map { it.text } }
-        val translated = key(target) {
-            produceState<List<String>>(emptyList()) {
-                if (target.isNotEmpty()) value = vm.translatedLyrics(id, lines, target)
-            }.value
-        }
         val pronunciation = key(readings) {
             produceState<List<String?>>(emptyList()) {
                 if (readings) value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
@@ -2272,9 +2272,9 @@ private fun annotatedLyrics(vm: PlayerViewModel, id: String?, lines: List<LyricL
                 }
             }.value
         }
-        remember(translated, pronunciation) {
-            lines.mapIndexed { index, line ->
-                val extra = listOfNotNull(pronunciation.getOrNull(index), translated.getOrNull(index))
+        remember(showTranslation, pronunciation) {
+            lines.displayTranslations(showTranslation).mapIndexed { index, line ->
+                val extra = listOfNotNull(pronunciation.getOrNull(index), line.annotation)
                     .filter { it.isNotBlank() && !it.equals(line.text.trim(), ignoreCase = true) }
                     .distinct().joinToString("\n")
                 if (extra.isEmpty()) line else line.copy(annotation = extra)

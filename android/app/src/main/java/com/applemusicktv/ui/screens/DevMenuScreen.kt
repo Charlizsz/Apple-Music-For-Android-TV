@@ -137,12 +137,9 @@ fun DevMenuScreen(
                 Stepper(tr(R.string.msg_200), lyricsScaleLabel(pstate.lyricsScale), tr(R.string.msg_201),
                     { playerVm.stepLyricsScale(-1) }, { playerVm.stepLyricsScale(1) })
                 SettingDivider()
-                val languages = listOf("" to tr(R.string.lyric_off), "zh-CN" to "简体中文", "zh-TW" to "繁體中文",
-                    "en" to "English", "ja" to "日本語", "ko" to "한국어", "es" to "Español", "fr" to "Français")
-                val selected = languages.indexOfFirst { it.first == pstate.translationTarget }.coerceAtLeast(0)
-                Stepper(tr(R.string.lyric_translation), languages[selected].second, tr(R.string.lyric_privacy),
-                    { playerVm.changeTranslation(languages[(selected + languages.size - 1) % languages.size].first) },
-                    { playerVm.changeTranslation(languages[(selected + 1) % languages.size].first) })
+                Toggle(tr(R.string.lyric_translation), pstate.showAppleTranslation, tr(R.string.lyric_privacy)) {
+                    playerVm.toggleAppleTranslation()
+                }
                 SettingDivider()
                 Toggle(tr(R.string.lyric_reading), pstate.showReadings, tr(R.string.lyric_local)) { playerVm.toggleReadings() }
                 SettingDivider()

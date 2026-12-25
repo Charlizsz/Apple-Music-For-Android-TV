@@ -5,12 +5,10 @@ import com.applemusicktv.R
 /** Canonical bilingual templates for generated status/error retranslation; never translate user content. */
 internal object MessageCatalog {
     val messages: Map<Int, Pair<String, String>> = linkedMapOf(
-        R.string.lyric_translation to ("歌词翻译" to "Lyrics translation"),
-        R.string.lyric_privacy to ("开启后会将歌词发送到已配置的代理或 Google 翻译。" to "Sends lyric text to the configured proxy or Google."),
+        R.string.lyric_translation to ("Apple Music 歌词翻译" to "Apple Music lyrics translation"),
+        R.string.lyric_privacy to ("仅显示 Apple Music 提供的中文译文。没有译文时保留原文。" to "Show Chinese translations from Apple Music only. Untranslated lines keep their original text."),
         R.string.lyric_reading to ("罗马音与日语注音" to "Pronunciation"),
         R.string.lyric_local to ("在本机生成读音，含日语汉字读音。" to "Local romaji, including Japanese kanji readings, and other scripts."),
-        R.string.lyric_off to ("关闭" to "Off"),
-        R.string.lyric_unavailable to ("暂时无法翻译歌词" to "Translation unavailable"),
         R.string.phone_setup_starting to ("正在启动手机配置服务…" to "Starting phone setup…"),
         R.string.phone_network_waiting to ("正在获取局域网地址…" to "Getting a local network address…"),
         R.string.phone_setup_unavailable to ("手机配置服务未启动，请检查设置或重启应用" to "Phone setup is unavailable. Check settings or restart the app."),

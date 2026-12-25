@@ -169,7 +169,7 @@ data class PlayerState(
     /** Projector orb drift speed: 0.6 slow · 1.0 normal · 1.6 fast. */
     val orbSpeed: Float = 1.0f,
     /** Lyrics font scale: 0.8 extra small · 1.0 small · 1.25 standard · 1.6 large · 2.0 extra large. */
-    val translationTarget: String = "",
+    val showAppleTranslation: Boolean = false,
     val showReadings: Boolean = false,
     val lyricsScale: Float = 1.0f,
     /** Rounded (true) vs square (false) album-art corners. */
@@ -283,13 +283,14 @@ class PlayerViewModel @Inject constructor(
     private val bookmarkWriter by bookmarkWriterDelegate
 
     private val _state = MutableStateFlow(PlayerState(
-        translationTarget = prefs.getString("translation_target", "").orEmpty(),
+        showAppleTranslation = prefs.getString("translation_target", "") == "zh-CN",
         showReadings = prefs.getBoolean("lyric_readings", false),
     ))
 
-    fun changeTranslation(target: String) {
-        prefs.edit { putString("translation_target", target) }
-        _state.update { it.copy(translationTarget = target) }
+    fun toggleAppleTranslation() {
+        val enabled = !_state.value.showAppleTranslation
+        prefs.edit { putString("translation_target", if (enabled) "zh-CN" else "") }
+        _state.update { it.copy(showAppleTranslation = enabled) }
     }
 
     fun toggleReadings() {
@@ -301,34 +302,12 @@ class PlayerViewModel @Inject constructor(
     internal suspend fun probeLyrics(songId: String, report: (String) -> Unit) =
         repo.probeLyrics(songId, report)
 
-    private var lastTranslation: Triple<String,String,String>? = null
-
     internal fun translationOrigin(id: String): String {
-        val target = _state.value.translationTarget
-        if (target.isBlank()) return "关闭"
-        return lastTranslation?.takeIf { it.first == id && it.second == target }?.third ?: "尚未取得结果"
-    }
-
-    suspend fun translatedLyrics(id: String, source: List<com.applemusicktv.data.network.LyricLine>, target: String): List<String> {
-        if (target == "zh-CN" && source.any { !it.appleChinese.isNullOrBlank() }) {
-            val count = source.count { !it.appleChinese.isNullOrBlank() }
-            lastTranslation = Triple(id, target, "Apple Music  $count/${source.size}")
-            if (com.applemusicktv.BuildConfig.DEBUG) Log.i("DirectLyrics", "UI Apple zh=$count/${source.size}")
-            return source.map { it.appleChinese.orEmpty() }
-        }
-        val lines = source.map { it.text }
-        val result = repo.translateLinesForSong(id, lines, target)
-        currentCoroutineContext().ensureActive()
-        val translated = result.lines
-        val changed = translated.size == lines.size && translated.indices.any {
-            translated[it].isNotBlank() && !translated[it].equals(lines[it].trim(), true)
-        }
-        lastTranslation = Triple(id, target, if (changed) result.origin else "无有效译文")
-        if (translated.size == lines.size) return translated
-        currentCoroutineContext().ensureActive()
-        if (_state.value.currentSong?.id == id && _state.value.translationTarget == target)
-            toast(tr(R.string.lyric_unavailable))
-        return emptyList()
+        val current = _state.value
+        if (!current.showAppleTranslation) return "关闭"
+        if (current.currentSong?.id != id || current.lyrics.isEmpty()) return "尚未取得歌词"
+        val count = current.lyrics.count { !it.appleChinese.isNullOrBlank() }
+        return if (count > 0) "Apple Music  $count/${current.lyrics.size}" else "无 Apple 中文译文"
     }
 
     val state: StateFlow<PlayerState> = _state

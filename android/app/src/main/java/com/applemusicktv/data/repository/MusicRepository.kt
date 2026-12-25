@@ -247,7 +247,14 @@ class MusicRepository @Inject constructor(
     suspend fun getLyrics(songId: String, title: String = "", artist: String = "", durationSec: Long = 0) =
         if (!useProxy) runCatching {
             directLyrics.getLyrics(songId, accountRegion(), title, artist, durationSec)
-        } else runCatching { api.getLyrics(songId).lines }
+        } else runCatching {
+            // A proxy may mix machine translations into its response. Only trust our
+            // direct Apple TTML parser for translations, even during proxy playback.
+            val apple = if (mutPrefs.hasMUT()) {
+                directLyrics.getLyrics(songId, accountRegion())
+            } else emptyList()
+            apple.ifEmpty { api.getLyrics(songId).lines.map { it.copy(appleChinese = null) } }
+        }
 
     /** Warm the lyrics cache for an upcoming song so it shows instantly on switch. */
     suspend fun prefetchLyrics(songId: String, title: String, artist: String, durationSec: Long) {
@@ -362,44 +369,6 @@ class MusicRepository @Inject constructor(
 
     internal suspend fun probeLyrics(songId: String, report: (String) -> Unit) =
         directLyrics.probeLyrics(songId, accountRegion(), report)
-
-    internal data class Translation(val lines: List<String>, val origin: String)
-
-    internal suspend fun translateLinesForSong(songId: String, lines: List<String>, to: String): Translation {
-        if (serverPrefs.hasPcServer() && serverPrefs.serverReachable) {
-            val native = runCatching { api.getLyricTranslation(songId, to) }
-                .onFailure { if (it is kotlinx.coroutines.CancellationException) throw it }.getOrNull()
-            if (native != null && native.lines.isNotEmpty() && isUsefulTranslation(native.lines, lines)) {
-                val source = when (native.source) {
-                    "apple" -> "代理标注 Apple（未核实）"
-                    "machine" -> "代理机翻"
-                    else -> "代理（来源未知）"
-                }
-                return Translation(native.lines, source)
-            }
-        }
-        val direct = directLyrics.translate(lines, to)
-        if (direct.isNotEmpty() || !serverPrefs.hasPcServer() || !serverPrefs.serverReachable)
-            return Translation(direct, "Google 直连或缓存")
-        val fallback = runCatching {
-            api.translate(com.applemusicktv.data.network.TranslateRequest(lines, to)).lines
-        }.onFailure { if (it is kotlinx.coroutines.CancellationException) throw it }.getOrDefault(emptyList())
-        return Translation(fallback, "代理机翻")
-    }
-
-    /** True when a translation looks real: a good share of non-blank lines differ from the source. */
-    private fun isUsefulTranslation(translated: List<String>, original: List<String>): Boolean {
-        if (translated.size != original.size) return false
-        var comparable = 0
-        var changed = 0
-        for (i in original.indices) {
-            val o = original[i].trim(); val t = translated.getOrNull(i)?.trim().orEmpty()
-            if (o.isBlank() || t.isBlank()) continue
-            comparable++
-            if (!t.equals(o, ignoreCase = true)) changed++
-        }
-        return comparable > 0 && changed.toFloat() / comparable >= 0.4f
-    }
 
     suspend fun getPlaylistTracks(id: String) =
         if (!useProxy) catalog().playlistTracks(id).map { it.songs.filter { VideoPlaybackPolicy.allows(it.id, it.type) }.map(::songFromDto) }

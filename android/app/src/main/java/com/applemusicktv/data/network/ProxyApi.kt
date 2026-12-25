@@ -180,6 +180,8 @@ data class LyricLine(
     val background: LyricBackground? = null,
     @Transient val annotation: String = "",
     val appleChinese: String? = null,
+    val sourceLanguage: String? = null,
+    @Transient val backgroundAnnotation: String = "",
 )
 
 @JsonClass(generateAdapter = true)
@@ -231,23 +233,7 @@ data class AuthStatus(
     val hasBearer:  Boolean,
 )
 
-@JsonClass(generateAdapter = true)
-data class TranslateRequest(val lines: List<String>, val to: String)
-
-@JsonClass(generateAdapter = true)
-data class TranslateResponse(val lines: List<String> = emptyList(), val to: String? = null, val source: String? = null)
-
 interface ProxyApi {
-    @POST("api/translate")
-    suspend fun translate(@Body body: TranslateRequest): TranslateResponse
-
-    /** Apple-native (proxy) per-line lyric translation; falls back to machine translate server-side. */
-    @GET("api/lyrics/{songId}/translation")
-    suspend fun getLyricTranslation(
-        @Path("songId") songId: String,
-        @Query("to") to: String,
-    ): TranslateResponse
-
     // ── Catalog ───────────────────────────────────────────────────────────
     @GET("api/search")
     suspend fun search(

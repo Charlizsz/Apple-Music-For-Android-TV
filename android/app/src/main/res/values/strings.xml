@@ -330,11 +330,9 @@
     <string name="phone_setup_starting">"Starting phone setup…"</string>
     <string name="phone_network_waiting">"Getting a local network address…"</string>
     <string name="fluid_quality_high">High quality</string>
-    <string name="lyric_translation">Lyrics translation</string>
-    <string name="lyric_privacy">Sends lyric text to the configured proxy or Google.</string>
+    <string name="lyric_translation">Apple Music lyrics translation</string>
+    <string name="lyric_privacy">Show Chinese translations from Apple Music only. Untranslated lines keep their original text.</string>
     <string name="lyric_reading">Pronunciation</string>
     <string name="lyric_local">Local romaji, including Japanese kanji readings, and other scripts.</string>
-    <string name="lyric_off">Off</string>
-    <string name="lyric_unavailable">Translation unavailable</string>
     <string name="restricted_song" formatted="false">"Apple Music restricts explicit content for “%1$s”. The selected version was kept."</string>
 </resources>

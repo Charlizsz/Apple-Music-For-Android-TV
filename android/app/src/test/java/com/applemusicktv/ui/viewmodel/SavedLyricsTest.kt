@@ -18,4 +18,15 @@ class SavedLyricsTest {
         assertNull(restored.linesFor("song-b"))
         assertNull(SavedLyrics("song-a", emptyList()).linesFor("song-a"))
     }
+    @Test fun partialAppleTranslationsPreserveOriginalOnlyGapsAndDiscardDisplayOverlays() {
+        val lines = listOf(
+            LyricLine(0, 900, "Test one", annotation = "display only", appleChinese = "测试一"),
+            LyricLine(900, 1800, "Test two", annotation = "old display only")
+        )
+        val adapter = Moshi.Builder().build().adapter(SavedLyrics::class.java)
+        val restored = adapter.fromJson(adapter.toJson(SavedLyrics("id", lines))).linesFor("id")!!
+        assertEquals(listOf("测试一", null), restored.map { it.appleChinese })
+        assertEquals(listOf("", ""), restored.map { it.annotation })
+        assertEquals(lines.map { it.text }, restored.map { it.text })
+    }
 }

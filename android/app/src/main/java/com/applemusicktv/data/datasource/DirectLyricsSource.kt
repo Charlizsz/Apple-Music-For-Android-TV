@@ -28,40 +28,6 @@ class DirectLyricsSource @Inject constructor(
 
     // Third-party lyrics must never share Apple credentials or the Apple interceptor.
     private val publicHttp = OkHttpClient()
-    private val translations = android.util.LruCache<String, String>(2000)
-
-    suspend fun translate(lines: List<String>, to: String): List<String> = withContext(Dispatchers.IO) {
-        val result = mutableMapOf<String, String>()
-        val missing = lines.distinct().filter { it.isNotBlank() }.filter { line ->
-            val hit = translations.get("$to\n$line")
-            if (hit != null) result[line] = hit
-            hit == null
-        }
-        // Limit encoded URL length and discard malformed batches instead of shifting timestamps.
-        for (batch in missing.chunked(10)) {
-            val joined = batch.joinToString("\n␞\n")
-            val url = "https://translate.googleapis.com/translate_a/single?client=gtx&sl=auto&tl=" +
-                java.net.URLEncoder.encode(to, "UTF-8") + "&dt=t&q=" + java.net.URLEncoder.encode(joined, "UTF-8")
-            try {
-                val response = publicHttp.newCall(Request.Builder().url(url).build()).awaitTextResponse()
-                if (response.code != 200) break
-                val chunks = JSONArray(response.body).getJSONArray(0)
-                val parts = buildString {
-                    for (i in 0 until chunks.length()) append(chunks.getJSONArray(i).optString(0, ""))
-                }.split("␞").map { it.trim() }
-                if (parts.size != batch.size) continue
-                batch.zip(parts).forEach { (original, translated) ->
-                    if (translated.isNotBlank()) {
-                        translations.put("$to\n$original", translated)
-                        result[original] = translated
-                    }
-                }
-            } catch (e: CancellationException) { throw e }
-              catch (_: Exception) { break }
-        }
-        if (result.isEmpty()) emptyList() else lines.map { result[it].orEmpty() }
-    }
-
     // Prefetched / previously-resolved lyrics, keyed by songId. Lets the N+1
     // prefetch warm the next song's lyrics so they appear instantly on switch.
     // Each entry carries the fetch time and expires after 24h so stale lyrics
@@ -256,6 +222,7 @@ class DirectLyricsSource @Inject constructor(
         val tree = buildTree(tokenize(ttml))
         val translated = if ("translation" in ttml)
             runCatching { LyricProbe().chineseByKey(ttml) }.getOrDefault(emptyMap()) else emptyMap()
+        val language = findAll(tree, "tt").firstOrNull()?.let { attr(it.attrs, "lang") }
         val pNodes = findAll(tree, "p")
         val lines = mutableListOf<LyricLine>()
         for (p in pNodes) {
@@ -289,7 +256,7 @@ class DirectLyricsSource @Inject constructor(
             val text = paragraphText(p, omitBackground = true).replace(Regex("\\s+"), " ").trim()
             if (text.isBlank()) continue
             val id = attr(p.attrs, "key") ?: attr(p.attrs, "id")
-            lines.add(LyricLine(startMs, endMs, text, words, background, appleChinese = translated[id]))
+            lines.add(LyricLine(startMs, endMs, text, words, background, appleChinese = translated[id], sourceLanguage = attr(p.attrs, "lang") ?: language))
         }
         return lines
     }
