@@ -29,7 +29,7 @@ import com.applemusicktv.data.model.Album
 
 @OptIn(ExperimentalTvMaterial3Api::class)
 @Composable
-fun AlbumCard(album: Album, size: Int = 130, onClick: () -> Unit, onLongClick: () -> Unit = {}, motionEnabled: Boolean = true, modifier: Modifier = Modifier) {
+fun AlbumCard(album: Album, size: Int = 130, onClick: () -> Unit, onLongClick: () -> Unit = {}, motionEnabled: Boolean = true, modifier: Modifier = Modifier, onDarkArtwork: Boolean = false) {
     // Motion artwork (Playlists Made for You) plays while the card is focused — see MotionArtwork
     // for why it isn't five decoders at once.
     var focused by remember { mutableStateOf(false) }
@@ -84,7 +84,7 @@ fun AlbumCard(album: Album, size: Int = 130, onClick: () -> Unit, onLongClick: (
                     text  = album.title,
                     fontSize = 14.sp,
                     fontWeight = FontWeight.Bold,
-                    color = com.applemusicktv.ui.theme.AppPalette.adaptive(Color(0xFF1D1D1F), Color(0xFFF5F5F7)),
+                    color = if (onDarkArtwork) Color(0xFFF5F5F7) else com.applemusicktv.ui.theme.AppPalette.adaptive(Color(0xFF1D1D1F), Color(0xFFF5F5F7)),
                     letterSpacing = (-0.1).sp,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
@@ -92,7 +92,7 @@ fun AlbumCard(album: Album, size: Int = 130, onClick: () -> Unit, onLongClick: (
                 Text(
                     text  = album.artistName,
                     fontSize = 11.5.sp,
-                    color = com.applemusicktv.ui.theme.AppPalette.adaptive(Color(0xFF6E6E73), Color(0xFFB1B1B8)),
+                    color = if (onDarkArtwork) Color(0xFFB1B1B8) else com.applemusicktv.ui.theme.AppPalette.adaptive(Color(0xFF6E6E73), Color(0xFFB1B1B8)),
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.padding(top = 2.dp),

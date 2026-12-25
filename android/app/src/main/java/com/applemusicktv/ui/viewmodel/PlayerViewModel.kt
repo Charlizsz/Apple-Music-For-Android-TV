@@ -169,6 +169,8 @@ data class PlayerState(
     /** Projector orb drift speed: 0.6 slow · 1.0 normal · 1.6 fast. */
     val orbSpeed: Float = 1.0f,
     /** Lyrics font scale: 0.8 extra small · 1.0 small · 1.25 standard · 1.6 large · 2.0 extra large. */
+    val translationTarget: String = "",
+    val showReadings: Boolean = false,
     val lyricsScale: Float = 1.0f,
     /** Rounded (true) vs square (false) album-art corners. */
     val artworkRounded: Boolean = true,
@@ -280,7 +282,55 @@ class PlayerViewModel @Inject constructor(
     }
     private val bookmarkWriter by bookmarkWriterDelegate
 
-    private val _state = MutableStateFlow(PlayerState())
+    private val _state = MutableStateFlow(PlayerState(
+        translationTarget = prefs.getString("translation_target", "").orEmpty(),
+        showReadings = prefs.getBoolean("lyric_readings", false),
+    ))
+
+    fun changeTranslation(target: String) {
+        prefs.edit { putString("translation_target", target) }
+        _state.update { it.copy(translationTarget = target) }
+    }
+
+    fun toggleReadings() {
+        val enabled = !_state.value.showReadings
+        prefs.edit { putBoolean("lyric_readings", enabled) }
+        _state.update { it.copy(showReadings = enabled) }
+    }
+
+    internal suspend fun probeLyrics(songId: String, report: (String) -> Unit) =
+        repo.probeLyrics(songId, report)
+
+    private var lastTranslation: Triple<String,String,String>? = null
+
+    internal fun translationOrigin(id: String): String {
+        val target = _state.value.translationTarget
+        if (target.isBlank()) return "关闭"
+        return lastTranslation?.takeIf { it.first == id && it.second == target }?.third ?: "尚未取得结果"
+    }
+
+    suspend fun translatedLyrics(id: String, source: List<com.applemusicktv.data.network.LyricLine>, target: String): List<String> {
+        if (target == "zh-CN" && source.any { !it.appleChinese.isNullOrBlank() }) {
+            val count = source.count { !it.appleChinese.isNullOrBlank() }
+            lastTranslation = Triple(id, target, "Apple Music  $count/${source.size}")
+            if (com.applemusicktv.BuildConfig.DEBUG) Log.i("DirectLyrics", "UI Apple zh=$count/${source.size}")
+            return source.map { it.appleChinese.orEmpty() }
+        }
+        val lines = source.map { it.text }
+        val result = repo.translateLinesForSong(id, lines, target)
+        currentCoroutineContext().ensureActive()
+        val translated = result.lines
+        val changed = translated.size == lines.size && translated.indices.any {
+            translated[it].isNotBlank() && !translated[it].equals(lines[it].trim(), true)
+        }
+        lastTranslation = Triple(id, target, if (changed) result.origin else "无有效译文")
+        if (translated.size == lines.size) return translated
+        currentCoroutineContext().ensureActive()
+        if (_state.value.currentSong?.id == id && _state.value.translationTarget == target)
+            toast(tr(R.string.lyric_unavailable))
+        return emptyList()
+    }
+
     val state: StateFlow<PlayerState> = _state
     val artworkCentered: StateFlow<Boolean> = _state.stablePlayerLayout()
         .onEach { webServer.addLog("LAYOUT", "lyrics layout=${if (it) "centered" else "split"}") }
@@ -346,6 +396,7 @@ class PlayerViewModel @Inject constructor(
     // Small cache of already-fetched lyrics, keyed by song id. Lets a track change show its lyrics
     // instantly (from the N+1 prefetch) instead of blanking to empty and re-fetching — which, in
     // full-screen lyrics, flashed the view back to the player for a beat.
+    private var offlineLyrics: Pair<String, List<com.applemusicktv.data.network.LyricLine>>? = null
     private val lyricsCache = java.util.concurrent.ConcurrentHashMap<String, List<LyricLine>>()
     // restoreState may start immediately from the initializer below.
     private val lyricsInFlight = mutableMapOf<String, kotlinx.coroutines.Deferred<List<LyricLine>>>()
@@ -365,8 +416,6 @@ class PlayerViewModel @Inject constructor(
     private var standaloneFailedSongId: String? = null
     /** True while the sleep timer's final-5s volume ramp is active (so a cancel can restore volume). */
     private var sleepFadeActive = false
-    /** Library song id whose catalog (not-in-library) on-device retry already ran — try once. */
-    private var catalogRetriedSongId: String? = null
     /** Songs Apple 404s on (pulled from the catalogue). Skipped without a retry. */
     private val unavailableSongIds = mutableSetOf<String>()
     /** Avoids re-logging the audio format on every READY (seeks re-enter it). */
@@ -637,6 +686,8 @@ class PlayerViewModel @Inject constructor(
     private var lastMemWarn = 0L
     /** The station's own cover (Apple Music 1 logo, etc.) — shown when paused, since a paused
      *  stream has no "current track". Kept across the metadata track-art swaps. */
+    // In-band metadata replaces the displayed song, never the stream identity.
+    private var liveStation: Song? = null
     private var radioStationArt: String? = null
 
     /** Warn (throttled) when the device is under memory pressure — the Fire TV reclaims the media
@@ -753,8 +804,10 @@ class PlayerViewModel @Inject constructor(
             val pos = player.currentPosition
             val song = _state.value.currentSong?.title ?: "?"
             webServer.addLog("EXO", "isPlaying=$isPlaying pos=${pos}ms song=$song source=${player.currentMediaItem?.mediaId} gen=$attachedSourceGeneration/$playGen preparing=${sourcePreparation.isPending} cfade=$crossfadeInProgress")
+            val launched = isPlaying && radioActive && _state.value.stationLaunch != null
             if (isPlaying && radioActive) radioRecoveries = 0   // live radio recovered
             _state.update { it.copy(isPlaying = isPlaying, stationLaunch = if (isPlaying && radioActive && (it.stationLaunch == null || player.currentMediaItem?.mediaId == it.stationLaunch.id)) null else it.stationLaunch) }
+            if (launched) saveState()
         }
         override fun onPlaybackStateChanged(state: Int) {
             val name = when (state) {
@@ -865,12 +918,12 @@ class PlayerViewModel @Inject constructor(
             if (repeatMode != Player.REPEAT_MODE_OFF && !crossfadeInProgress) player.repeatMode = Player.REPEAT_MODE_OFF
         }
         override fun onPlayerError(error: androidx.media3.common.PlaybackException) {
-            val pos = player.currentPosition
+            val pos = player.currentPosition.coerceAtLeast(0L)
             // Live radio: a single continuous stream, so advanceQueue() has nothing to skip to.
             // Transient MediaCodec/network drops (esp. under thermal pressure) just kill it — so
             // re-prepare the live source at the live edge. Bounded so a persistent failure doesn't spin.
             if (radioActive) {
-                val sid = _state.value.currentSong?.id
+                val sid = liveStation?.id ?: _state.value.currentSong?.id
                 maybeWarnMemory()   // a reclaimed codec under memory/thermal pressure is the usual cause
                 webServer.addLog("ERR", "live radio ${error.errorCodeName} — re-prepare $sid (#${radioRecoveries + 1})")
                 if (sid != null && sid.startsWith("ra.") && radioRecoveries < 6) {
@@ -883,7 +936,7 @@ class PlayerViewModel @Inject constructor(
                         kotlinx.coroutines.delay(800L * radioRecoveries)
                         if (playbackRequests.isCurrent(request) && generation == playGen && player.playWhenReady) {
                             radioRetryJob = null
-                            playLiveStation(sid, openPlayer = false)
+                            playLiveStation(sid, liveStation?.artworkUrl, liveStation?.title ?: "Apple Music Radio", openPlayer = false)
                         }
                     }
                 } else {
@@ -968,30 +1021,6 @@ class PlayerViewModel @Inject constructor(
                 return
             }
 
-            // Retry a stale release once, after validating a same-song catalog replacement.
-            run {
-                val cur = _state.value.queue.getOrNull(_state.value.queueIndex)
-                if (usingStandalone && !crossfadeInProgress && cur != null &&
-                    !_state.value.isLiveRadio && !cur.isMusicVideo && catalogRetriedSongId != cur.id) {
-                    val myGen = ++playGen
-                    sourcePreparation.begin(myGen, wasPlaying)
-                    viewModelScope.launch {
-                        val src = tryCatalogRecoverySource(cur, myGen)
-                        if (myGen != playGen) return@launch
-                        val shouldPlay = sourcePreparation.finish(myGen) ?: return@launch
-                        if (src != null) {
-                            usingStandalone = true
-                            attachedSourceGeneration = myGen
-                            player.setMediaSource(src, pos); player.prepare()
-                            player.volume = 1f; player.playWhenReady = shouldPlay
-                            _state.update { it.copy(standaloneActive = true) }
-                        } else {
-                            retryStandaloneOrProxy(cur, pos, shouldPlay, song)
-                        }
-                    }
-                    return
-                }
-            }
             // A standalone failure must not advance — it'd fail identically on the next
             // song and rip through the whole queue. Retry this one through the proxy.
             if (usingStandalone && !crossfadeInProgress && standaloneFailedSongId != song) {
@@ -1036,9 +1065,8 @@ class PlayerViewModel @Inject constructor(
             toast(tr(R.string.msg_023))
         }
         attachedSourceGeneration = playGen
-        player.setMediaItem(buildMediaItem(cur, repo.streamUrl(cur.id)))
+        player.setMediaItem(buildMediaItem(cur, repo.streamUrl(cur.id)), pos.coerceAtLeast(0L))
         player.prepare()
-        if (pos > 3_000) player.seekTo(pos)
         player.volume = 1f; player.playWhenReady = wasPlaying
     }
 
@@ -1256,7 +1284,8 @@ class PlayerViewModel @Inject constructor(
         val song = s.currentSong ?: return
         // Preserve V12's crossfade and interrupted-source bookmark rules.
         if (crossfadeInProgress) return
-        val savedPosition = pendingRestore?.posMs ?: player.currentPosition
+        val savedPosition = pendingRestore?.posMs ?: if (sourcePreparation.isPending)
+            s.progressMs.coerceAtLeast(0L) else player.currentPosition.coerceAtLeast(0L)
         // Preferences remain synchronous and cannot be overwritten by an older IO bookmark.
         if (prefs.getFloat("beat_intensity", 1f) != s.beatIntensity ||
             prefs.getBoolean("crossfade_enabled", true) != s.crossfadeEnabled ||
@@ -1267,7 +1296,8 @@ class PlayerViewModel @Inject constructor(
                 putBoolean("background_play", s.backgroundPlayEnabled)
             }
         }
-        bookmarkWriter.submit(PlaybackBookmark(song, s.queue, s.queueIndex, savedPosition, s.isFullStream))
+        bookmarkWriter.submit(playbackBookmark(song, s.queue, s.queueIndex, savedPosition, s.isFullStream,
+            liveStation.takeIf { s.isLiveRadio }))
     }
 
     /** True when the app should keep playing after it leaves the foreground. */
@@ -1322,6 +1352,11 @@ class PlayerViewModel @Inject constructor(
             // was the "song autoplays on open". Stash it and load only on the user's first play press.
             webServer.addLog("PLR", "restoreState idx=$idx posMs=$posMs song=${song.title} — deferred (paused)")
             pendingRestore = RestoreInfo(song, posMs, full)
+            if (song.id.startsWith("ra.") || song.id.startsWith("radio:")) {
+                liveStation = song.takeIf { it.id.startsWith("ra.") }
+                _state.update { it.copy(isLiveRadio = true, radioStationArt = song.artworkUrl, progressMs = 0L) }
+                return@launch
+            }
             // Lyrics/motion are just display — safe (and nice) to warm now.
             if (full) {
                 val savedLines = runCatching {
@@ -1329,7 +1364,10 @@ class PlayerViewModel @Inject constructor(
                         moshi.adapter(SavedLyrics::class.java).fromJson(it).linesFor(song.id)
                     }
                 }.getOrNull()
-                if (savedLines != null) lyricsCache[song.id] = savedLines
+                // Test 2 could persist the LRCLIB fallback before the account region was known.
+                if (savedLines != null && savedLines.any { it.appleChinese != null })
+                    lyricsCache[song.id] = savedLines
+                else if (savedLines != null) offlineLyrics = song.id to savedLines
                 loadLyrics(song.id)
             }
             loadMotion(song.id)
@@ -1343,6 +1381,14 @@ class PlayerViewModel @Inject constructor(
     private fun startPendingRestore() {
         val r = pendingRestore ?: return
         pendingRestore = null
+        if (r.song.id.startsWith("ra.")) {
+            playLiveStation(r.song.id, r.song.artworkUrl, r.song.title, openPlayer = false)
+            return
+        }
+        if (r.song.id.startsWith("radio:")) {
+            playInternetRadio(r.song.title, r.song.id.removePrefix("radio:"), r.song.artistName)
+            return
+        }
         if (r.full && _state.value.currentSong?.id == r.song.id &&
             _state.value.lyrics.isEmpty() && _state.value.exhaustedEmptyLyricsFor == r.song.id) {
             loadLyrics(r.song.id)
@@ -1359,10 +1405,10 @@ class PlayerViewModel @Inject constructor(
         player.stop(); player.clearMediaItems()
         _state.update { it.copy(isLoading = true, isPlaying = false) }
         viewModelScope.launch {
-            val src = if (standalone) buildStandaloneSource(r.song) ?:
-                tryCatalogRecoverySource(r.song, myGen) else null
+            val src = if (standalone) buildStandaloneSource(r.song) else null
             if (myGen != playGen) return@launch
-            if (src == null && !serverPrefs.serverReachable && (r.full || r.song.previewUrl == null)) {
+            if (src == null && ((standalone && appleClient.contentRestricted(r.song.id)) || (!serverPrefs.serverReachable && (r.full || r.song.previewUrl == null)))) {
+                pendingRestore = r
                 stopFailedPreparation(r.song)
                 return@launch
             }
@@ -1380,7 +1426,7 @@ class PlayerViewModel @Inject constructor(
         }
     }
 
-    fun playFromQueue(idx: Int) = playQueueItem(idx)
+    fun playFromQueue(idx: Int) = playQueueItem(idx, userOpened = true)
 
     private fun advanceQueue() {
         val s = _state.value
@@ -1604,6 +1650,13 @@ class PlayerViewModel @Inject constructor(
     private var failedPreparationSongId: String? = null
 
     private fun stopFailedPreparation(song: Song) {
+        val interruptedAt = pendingRestore?.posMs ?: player.currentPosition.takeIf {
+            it > 0 && player.currentMediaItem?.mediaId == song.id
+        } ?: _state.value.progressMs
+        if (interruptedAt > 0 && _state.value.currentSong?.id == song.id &&
+            !_state.value.isLiveRadio && !song.isMusicVideo && awaitingSongStart == null) {
+            pendingRestore = RestoreInfo(song, interruptedAt, _state.value.isFullStream)
+        }
         failedPreparationSongId = song.id
         sourcePreparation.cancel()
         attachedSourceGeneration = -1
@@ -1614,7 +1667,7 @@ class PlayerViewModel @Inject constructor(
         player.clearMediaItems()
         _state.update { it.copy(isLoading = false, isPlaying = false, standaloneActive = false) }
         webServer.addLog("PLR", "source preparation failed for ${song.title}; no reachable configured proxy; stopped waiting")
-        toast(tr(R.string.msg_027, song.title))
+        toast(tr(if (appleClient.contentRestricted(song.id)) R.string.restricted_song else R.string.msg_027, song.title))
     }
 
     private fun playQueueItem(idx: Int, skipFadeIn: Boolean = false, userOpened: Boolean = false) {
@@ -1637,7 +1690,6 @@ class PlayerViewModel @Inject constructor(
         crossfadeSkipSongId = null
         systemCacheRetryFor = null
         api23SoftwareFallbackSong = null
-        catalogRetriedSongId = null   // fresh selection → allow a new catalog on-device retry
         // Cancel any in-progress crossfade
         fadeJob?.cancel()
         crossfadeInProgress = false
@@ -1650,6 +1702,8 @@ class PlayerViewModel @Inject constructor(
         val song = q[idx]
         if (!VideoPlaybackPolicy.allows(song)) return
         failedPreparationSongId = null
+        // A transient 404 must not permanently block a deliberate retry.
+        if (userOpened) unavailableSongIds.remove(song.id)
         if (song.id in unavailableSongIds) {
             prepared?.exo?.release()
             webServer.addLog("PLR", "skipping known-unavailable ${song.title}")
@@ -1712,13 +1766,12 @@ class PlayerViewModel @Inject constructor(
             prepared?.exo?.release()
             usingStandalone = true
             viewModelScope.launch {
-                val original = buildStandaloneSource(song)
-                if (myGen != playGen) return@launch
-                val src = original ?: tryCatalogRecoverySource(song, myGen)
+                // Keep the selected recording even when a different edition has the same metadata.
+                val src = buildStandaloneSource(song)
                 // Superseded by a newer selection while we were decrypting — drop it so
                 // the skipped-over song never briefly plays.
                 if (myGen != playGen) return@launch
-                if (src == null && !serverPrefs.serverReachable) {
+                if (src == null && (appleClient.contentRestricted(song.id) || !serverPrefs.serverReachable)) {
                     stopFailedPreparation(song)
                     return@launch
                 }
@@ -1785,10 +1838,19 @@ class PlayerViewModel @Inject constructor(
 
     fun playSong(album: Album) {
         if (!VideoPlaybackPolicy.allows(album.id, album.type)) return
-        val song = Song(id = album.id, title = album.title, artistName = album.artistName,
-            artworkUrl = album.artworkUrl, artworkBgColor = album.artworkBgColor,
-            durationMs = 0, albumName = "", previewUrl = null)
-        playSong(song)
+        val request = reservePlaybackRequest()
+        viewModelScope.launch {
+            val detail = kotlinx.coroutines.withTimeoutOrNull(3500L) {
+                repo.prepareStandalone()
+                repo.getSong(album.id).getOrNull()
+            }
+            currentCoroutineContext().ensureActive()
+            if (!playbackRequests.isCurrent(request)) return@launch
+            val resolved = album.recommendedSong(detail)
+            if (com.applemusicktv.BuildConfig.DEBUG) Log.i("Recommendation",
+                "region=${repo.catalogStorefront} detail=${detail != null} duration=${resolved.durationMs} album=${resolved.albumName.isNotBlank()}")
+            playSong(resolved)
+        }
     }
 
     fun playSong(song: Song, useFullStream: Boolean = hasMUT()) {
@@ -2047,6 +2109,7 @@ class PlayerViewModel @Inject constructor(
                 albumName = "", durationMs = 0L, artworkUrl = art, artworkBgColor = null,
                 previewUrl = null, hasLyrics = false,
             )
+            liveStation = fakeSong
             _state.update { it.copy(queue = listOf(fakeSong), currentSong = fakeSong, song = fakeSong, queueIndex = 0, lyrics = emptyList(), isFullStream = true, motionUrl = null, isLiveRadio = true, userQueue = emptyList(), radioStationArt = art) }
 
             // Live radio uses a STANDARD Widevine proxy (raw challenge → raw license) at Apple's
@@ -2097,24 +2160,6 @@ class PlayerViewModel @Inject constructor(
         }
     }
 
-    /** One metadata recovery per selection; stale network results cannot attach after a song change. */
-    private suspend fun tryCatalogRecoverySource(song: Song, generation: Int): androidx.media3.exoplayer.source.MediaSource? {
-        if (generation != playGen || song.isMusicVideo || catalogRetriedSongId == song.id) return null
-        catalogRetriedSongId = song.id
-        webServer.addLog("PLR", "recover catalog release for ${song.title} sf=${repo.catalogStorefront}")
-        val replacement = appleClient.findReplacementCatalogSong(song, mutPrefs.getMUT(), repo.catalogStorefront)
-        if (generation != playGen) return null
-        if (replacement == null) {
-            webServer.addLog("PLR", "no verified catalog replacement for ${song.title}")
-            return null
-        }
-        _state.update { it.withRecoveredArtwork(song.id, replacement) }
-        saveState()
-        val displaySong = _state.value.currentSong?.takeIf { it.id == song.id } ?: song
-        webServer.addLog("PLR", "verified catalog replacement id=${replacement.id} for ${song.title}")
-        return buildStandaloneSource(displaySong.copy(id = replacement.id))
-    }
-
     /**
      * Widevine media source for on-device playback. Suspends on a network round-trip
      * (bearer + webPlayback), so callers must await it before touching play() —
@@ -2127,7 +2172,7 @@ class PlayerViewModel @Inject constructor(
         @Suppress("ConstantConditionIf")
         if (DECRYPT_IN_APP && android.os.Build.VERSION.SDK_INT > 23) {
             val clear = buildDecryptedStandaloneSource(song)
-            if (clear != null) return clear
+            if (clear != null || appleClient.contentRestricted(song.id)) return clear
             Log.w("AMCENC", "in-app decrypt failed, falling back to MediaDrm path")
         }
         return buildSystemStandaloneSource(song)
@@ -2493,6 +2538,7 @@ class PlayerViewModel @Inject constructor(
                     webServer.addLog("LYRICS", "fetch failed song=$id error=${error.javaClass.simpleName}")
                     emptyList()
                 }
+                if (lines.isEmpty()) offlineLyrics?.takeIf { it.first == id }?.let { return@async it.second }
                 if (lines.isNotEmpty()) lyricsCache[id] = lines
                 lines
             } finally {
@@ -2608,7 +2654,8 @@ class PlayerViewModel @Inject constructor(
             // UI interpolates between anchors per frame (rememberSmoothProgressMs), so
             // pushing progress 5x/sec just recomposed everything reading PlayerState for
             // no visible gain.
-            val sourcePos = pendingRestore?.posMs ?: progressSource.currentPosition
+            val sourcePos = pendingRestore?.posMs ?: if (sourcePreparation.isPending && awaitingSongStart == null)
+                _state.value.progressMs else progressSource.currentPosition
             if (awaitingSongStart != null) {
                 // Just switched tracks — pin the clock at 0 until the new item is genuinely
                 // attached and READY for this generation, so the old position/duration
@@ -2764,7 +2811,7 @@ class PlayerViewModel @Inject constructor(
                                 kotlinx.coroutines.yield() // Let queue/fade setup finish before failure recovery can run.
                                 val src = buildStandaloneSource(nextSong)
                                 if (crossfadeExo !== cfExo) return@launch
-                                if (src == null && !serverPrefs.serverReachable) {
+                                if (src == null && (appleClient.contentRestricted(nextSong.id) || !serverPrefs.serverReachable)) {
                                     errListener.onPlayerError(androidx.media3.common.PlaybackException(
                                         tr(R.string.msg_037), null,
                                         androidx.media3.common.PlaybackException.ERROR_CODE_IO_UNSPECIFIED))

@@ -29,13 +29,13 @@ class StorefrontFallbackTest {
             .client(client).addConverterFactory(MoshiConverterFactory.create(Moshi.Builder().build()))
             .build().create(DirectAppleApi::class.java))
     }
-    @Test fun failedRegionLookupKeepsChinaFallbackForActualCatalogRequests()=runBlocking {
+    @Test fun failedRegionLookupKeepsUsFallbackForActualCatalogRequests()=runBlocking {
         val source=source()
         source.detectStorefront() // Reproduces the startup 403.
         source.search("我很愉快").getOrThrow()
-        assertEquals("cn",source.storefront)
-        assertTrue(requests.filter { it.url.encodedPath.contains("/catalog/") }.all { it.url.encodedPath.startsWith("/v1/catalog/cn/") })
-        assertTrue(requests.any { it.url.encodedPath.contains("/catalog/cn/") })
+        assertEquals("us",source.storefront)
+        assertTrue(requests.filter { it.url.encodedPath.contains("/catalog/") }.all { it.url.encodedPath.startsWith("/v1/catalog/us/") })
+        assertTrue(requests.any { it.url.encodedPath.contains("/catalog/us/") })
     }
     @Test fun successfulAccountRegionStillOverridesFallbackAndSurvivesLaterFailure()=runBlocking {
         val source=source();region="jp";source.detectStorefront()

@@ -64,3 +64,8 @@ as a complete, reproducible source release for those binaries.
 
 V76 归档包含上述预编译文件；其对应 FFmpeg 的精确源码版本、配置、补丁和
 构建方法尚未确认。因此目前不能将此快照描述为这些二进制文件的完整可复现源码。
+
+## AMATV pronunciation
+
+- Romanization under `android/app/src/main/java/com/applemusicktv/lyrics/spicy/romanization` is adapted from [apple-music-tv v2.0](https://github.com/JObersi10/apple-music-tv/tree/v2.0) and [spicy-player](https://github.com/TheX24/spicy-player), AGPL-3.0. See [upstream notices](https://github.com/JObersi10/apple-music-tv/blob/v2.0/THIRD_PARTY_NOTICES.md).
+- [Kuromoji](https://github.com/atilika/kuromoji) 0.9.0 (Apache-2.0) with IPADIC supplies the Japanese readings. The test build bundles the dictionary.

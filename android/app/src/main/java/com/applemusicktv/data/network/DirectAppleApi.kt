@@ -392,8 +392,8 @@ interface DirectAppleApi {
         @Path("sf") storefront: String,
         @Path("id") id: String,
         @Query("views") views: String =
-            "top-songs,latest-release,full-albums,featured-albums,similar-artists",
-        @Query("extend") extend: String = "editorialArtwork,artistBio",
+            "top-songs,latest-release,full-albums,featured-albums,similar-artists,playlists",
+        @Query("extend") extend: String = "editorialArtwork,editorialVideo,artistBio,bornOrFormed,origin",
     ): Map<String, Any>
 
     @GET("v1/catalog/{sf}/artists/{id}/albums")

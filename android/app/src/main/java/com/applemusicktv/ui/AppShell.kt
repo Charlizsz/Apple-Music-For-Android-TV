@@ -582,6 +582,7 @@ fun AppShell(modifier: Modifier = Modifier, onStartupReady: () -> Unit = {}) {
                 arguments = listOf(navArgument("artistId") { type = NavType.StringType }),
             ) {
                 ArtistDetailScreen(
+                    onPlaylistClick = { id, name, art -> returnState.openDetail(Screen.PlaylistDetail.route(id, name, art)) },
                     onReturnToTab = { requestTabFocus(destinationTab) },
                     tabBarFocused = navBarHasFocus,
                     playerVm = playerVm,

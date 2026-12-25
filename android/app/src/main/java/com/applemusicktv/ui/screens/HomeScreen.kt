@@ -131,6 +131,7 @@ private fun ContentRow(
         val isStation = album.id.startsWith("ra.")
         val isCategory = album.id.startsWith("ac-") || album.id.startsWith("c-") || album.id.startsWith("mr-")
         when {
+            album.type == "songs" || album.type == "library-songs" -> playerVm.playSong(album)
             isCategory -> onCategoryClick(album.id)
             isStation  -> playerVm.playStation(album.id, album.artworkUrl(600), album.title)
             isPlaylist -> onPlaylistClick(album.id, album.title, album.artworkUrl(500) ?: "")
@@ -195,20 +196,10 @@ private fun ContentRow(
         ) {
             items(section.albums, key = { it.id }, contentType = { "album" }) { album ->
                 val isPlaylist = album.id.startsWith("pl.") || album.id.startsWith("p.")
-                val isStation = album.id.startsWith("ra.")
-                // "Find Your Mood" cards carry the CategoryScreen prefix ("ac-"/"c-").
-                val isCategory = album.id.startsWith("ac-") || album.id.startsWith("c-") || album.id.startsWith("mr-")
                 AlbumCard(
                     album = album,
                     size = 130,
-                    onClick = {
-                        when {
-                            isCategory -> onCategoryClick(album.id)
-                            isStation  -> playerVm.playStation(album.id, album.artworkUrl(600), album.title)
-                            isPlaylist -> onPlaylistClick(album.id, album.title, album.artworkUrl(500) ?: "")
-                            else       -> onAlbumClick(album.id)
-                        }
-                    },
+                    onClick = { openCard(album) },
                     onLongClick = {
                         if (isPlaylist) playerVm.shufflePlayPlaylist(album.id)
                     },

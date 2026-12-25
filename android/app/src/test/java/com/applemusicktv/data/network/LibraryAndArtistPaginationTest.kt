@@ -41,11 +41,31 @@ class LibraryAndArtistPaginationTest {
     }
     @Test fun artistFullAlbumsIncludesContinuation() = runBlocking {
         val source = source { method, _ -> when (method) {
-            "catalogArtistFull" -> mapOf("data" to listOf(mapOf("id" to "artist", "attributes" to mapOf("name" to "Artist"), "views" to mapOf("full-albums" to mapOf("data" to listOf(mapOf("id" to "a", "attributes" to mapOf("name" to "A"))), "next" to "/v1/catalog/cn/artists/artist/view/full-albums?offset=1")))))
+            "catalogArtistFull" -> mapOf("data" to listOf(mapOf("id" to "artist", "attributes" to mapOf("name" to "Artist"), "views" to mapOf("full-albums" to mapOf("data" to listOf(mapOf("id" to "a", "attributes" to mapOf("name" to "A"))), "next" to "/v1/catalog/us/artists/artist/view/full-albums?offset=1")))))
             "artistViewPage" -> mapOf("data" to listOf(mapOf("id" to "b", "attributes" to mapOf("name" to "B"))))
             else -> error(method)
         } }
         assertEquals(listOf("a", "b"), source.artistFull("artist").getOrThrow().albums.map { it.id })
     }
 
+    @Test fun artistPlaylistsAndAboutUseEditorialFieldsWithoutVideoShelf() = runBlocking {
+        val source = source { method, args ->
+            check(method == "catalogArtistFull")
+            val views = (args[2] as String).split(",")
+            assertTrue("playlists" in views)
+            assertFalse("top-music-videos" in views)
+            assertTrue((args[3] as String).split(",").containsAll(listOf("artistBio","origin","bornOrFormed")))
+            val playlist = mapOf("id" to "pl.123", "attributes" to mapOf("name" to "Essentials"))
+            val artist = mapOf("id" to "123",
+                "attributes" to mapOf("name" to "Artist", "origin" to "City", "bornOrFormed" to "2000", "artistBio" to "A<br>B"),
+                "views" to mapOf("playlists" to mapOf("data" to listOf(playlist, playlist))))
+            mapOf("data" to listOf(artist))
+        }
+        val response = source.artistFull("123").getOrThrow()
+        assertEquals("Essentials",response.playlists.single().title)
+        assertEquals("City",response.origin)
+        assertEquals("2000",response.bornOrFormed)
+        assertEquals("A\nB",com.applemusicktv.ui.screens.stripHtml(response.artistBio!!))
+        assertTrue(response.musicVideos.isEmpty())
+    }
 }

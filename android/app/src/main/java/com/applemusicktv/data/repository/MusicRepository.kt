@@ -13,6 +13,7 @@ import com.applemusicktv.data.datasource.DirectLyricsSource
 import com.applemusicktv.data.datasource.DirectMusicDataSource
 import com.applemusicktv.data.network.*
 import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.flow.SharedFlow
 import retrofit2.HttpException
 import javax.inject.Inject
@@ -79,7 +80,7 @@ class MusicRepository @Inject constructor(
     // ── Catalog ───────────────────────────────────────────────────────────
     suspend fun search(term: String, limit: Int = 20): Result<SearchResults> {
         if (!useProxy) {
-            return direct.search(term, limit).map { r ->
+            return catalog().search(term, limit).map { r ->
                 SearchResults(songs = r.songs.filter { VideoPlaybackPolicy.allows(it.id, it.type) }.map(::songFromDto), albums = r.albums.filter { VideoPlaybackPolicy.allows(it.id, it.type) }.map(::albumFromDto), artists = r.artists.map(::artistFromDto),
                     playlists = r.playlists.map(::playlistToAlbum).filter { it.id.startsWith("pl.") },
                     curators = r.curators.map { Curator(it.id, it.name, it.kind, it.isApple, it.artworkUrl) })
@@ -90,7 +91,7 @@ class MusicRepository @Inject constructor(
             val res = proxyResult.getOrNull()
             // A partial proxy result must not hide the other supported catalog categories.
             val directResult = if (res == null || res.songs.isEmpty() || res.albums.isEmpty() ||
-                res.artists.isEmpty() || res.playlists.isEmpty()) direct.search(term, limit) else null
+                res.artists.isEmpty() || res.playlists.isEmpty()) catalog().search(term, limit) else null
             val fallback = directResult?.getOrNull()
             if (res == null && fallback == null) throw (proxyResult.exceptionOrNull() ?: IllegalStateException(tr(R.string.msg_305)))
             SearchResults(
@@ -106,50 +107,64 @@ class MusicRepository @Inject constructor(
     }
 
     suspend fun getStationTracks(id: String) =
-        if (!useProxy) direct.stationTracks(id).map { it.filter { VideoPlaybackPolicy.allows(it.id, it.type) }.map(::songFromDto) }
+        if (!useProxy) catalog().stationTracks(id).map { it.filter { VideoPlaybackPolicy.allows(it.id, it.type) }.map(::songFromDto) }
         else apiCall { api.getStationTracks(id).songs.filter { VideoPlaybackPolicy.allows(it.id, it.type) }.map(::songFromDto) }
     suspend fun getStationStream(id: String) =
-        if (!useProxy) direct.stationStream(id)
+        if (!useProxy) catalog().stationStream(id)
         else apiCall { api.getStationStream(id) }
     suspend fun getAlbum(id: String) =
-        (if (!useProxy) direct.album(id).mapCatching { check(VideoPlaybackPolicy.allows(it.id, it.type)); albumFromDto(it) }
+        (if (!useProxy) catalog().album(id).mapCatching { check(VideoPlaybackPolicy.allows(it.id, it.type)); albumFromDto(it) }
         else apiCall { albumFromDto(api.getAlbum(id)) }).mapCatching { item -> check(VideoPlaybackPolicy.allows(item.id, item.type)); item }
 
     suspend fun getAlbumTracks(id: String) =
-        if (!useProxy) direct.albumTracks(id).map { it.filter { VideoPlaybackPolicy.allows(it.id, it.type) }.map(::songFromDto) }
+        if (!useProxy) catalog().albumTracks(id).map { it.filter { VideoPlaybackPolicy.allows(it.id, it.type) }.map(::songFromDto) }
         else apiCall { api.getAlbumTracks(id).tracks.filter { VideoPlaybackPolicy.allows(it.id, it.type) }.map(::songFromDto) }
 
     // Apple has no "related albums" endpoint — the proxy derives the shelf from the
     // album's artist relationship, which AlbumDto doesn't carry. Standalone returns
     // nothing rather than guessing; the shelf just doesn't render.
     suspend fun getRelatedAlbums(id: String) =
-        if (!useProxy) direct.relatedAlbums(id).map { it.filter { VideoPlaybackPolicy.allows(it.id, it.type) }.map(::albumFromDto) }
+        if (!useProxy) catalog().relatedAlbums(id).map { it.filter { VideoPlaybackPolicy.allows(it.id, it.type) }.map(::albumFromDto) }
         else apiCall { api.getRelatedAlbums(id).albums.filter { VideoPlaybackPolicy.allows(it.id, it.type) }.map(::albumFromDto) }
 
     suspend fun getSong(id: String) =
-        (if (!useProxy) direct.song(id).mapCatching { check(VideoPlaybackPolicy.allows(it.id, it.type)); songFromDto(it) }
+        (if (!useProxy) catalog().song(id).mapCatching { check(VideoPlaybackPolicy.allows(it.id, it.type)); songFromDto(it) }
         else apiCall { songFromDto(api.getSong(id)) }).mapCatching { item -> check(VideoPlaybackPolicy.allows(item.id, item.type)); item }
 
     suspend fun getArtist(id: String) =
-        if (!useProxy) direct.artist(id).map(::artistFromDto)
+        if (!useProxy) catalog().artist(id).map(::artistFromDto)
         else apiCall { artistFromDto(api.getArtist(id)) }
 
     suspend fun getArtistFull(id: String) =
-        (if (!useProxy) direct.artistFull(id)
+        (if (!useProxy) catalog().artistFull(id)
         else apiCall { api.getArtistFull(id) }).map(VideoPlaybackPolicy::artist)
 
     suspend fun getArtistAlbums(id: String) =
-        if (!useProxy) direct.artistAlbums(id).map { it.filter { VideoPlaybackPolicy.allows(it.id, it.type) }.map(::albumFromDto) }
+        if (!useProxy) catalog().artistAlbums(id).map { it.filter { VideoPlaybackPolicy.allows(it.id, it.type) }.map(::albumFromDto) }
         else apiCall { api.getArtistAlbums(id).albums.filter { VideoPlaybackPolicy.allows(it.id, it.type) }.map(::albumFromDto) }
 
     // ── Home ─────────────────────────────────────────────────────────────
+    private suspend fun standaloneHome(): HomeResponse {
+        accountRegion()
+        return sectionsOf(directBrowse.home(mutPrefs.hasMUT()))
+    }
+
+    private suspend fun standaloneBrowse(): HomeResponse {
+        accountRegion()
+        val sf = direct.storefront
+        val response = HomeResponse(directBrowse.browse())
+        if (com.applemusicktv.BuildConfig.DEBUG) android.util.Log.i("Recommendation", "browse region=$sf songs=" +
+            response.sections.flatMap { it.albums }.count { it.type == "songs" })
+        return response
+    }
+
     suspend fun getHome() =
-        (if (!useProxy) runCatching { sectionsOf(directBrowse.home(mutPrefs.hasMUT())) }
+        (if (!useProxy) runCatching { standaloneHome() }
         else runCatching { api.getHome() }.recoverCatching {
             // Proxy was marked reachable but the call failed (server went down between the 30s health
             // pings). Don't strand the tab empty — flip to standalone and serve Home directly.
             serverPrefs.serverReachable = false
-            sectionsOf(directBrowse.home(mutPrefs.hasMUT()))
+            standaloneHome()
         }).map(VideoPlaybackPolicy::home)
 
     private val gradientTitleRe = Regex("^Playlists Made for You", RegexOption.IGNORE_CASE)
@@ -169,40 +184,40 @@ class MusicRepository @Inject constructor(
         )
 
     suspend fun getBrowse() =
-        (if (!useProxy) runCatching { com.applemusicktv.data.network.HomeResponse(directBrowse.browse()) }
+        (if (!useProxy) runCatching { standaloneBrowse() }
         else runCatching { api.getBrowse() }.recoverCatching {
             serverPrefs.serverReachable = false
-            com.applemusicktv.data.network.HomeResponse(directBrowse.browse())
+            standaloneBrowse()
         }).map(VideoPlaybackPolicy::home)
 
     /** Editorial "multiroom" category page (e.g. The Sounds of Formula 1). Proxy-only for now —
      *  standalone (direct) port is a follow-up. */
     // Curator page (playlists, or grouping tabs for rich apple-curators).
     suspend fun getCurator(id: String, isApple: Boolean) =
-        (if (!useProxy) runCatching { direct.getCurator(id, isApple) }
+        (if (!useProxy) runCatching { catalog().getCurator(id, isApple) }
         else runCatching { api.getCurator(id, if (isApple) 1 else 0) }).map(VideoPlaybackPolicy::room)
 
     // Editorial multiroom page (hand-built shelves; hero blurb on proxy only).
     /** A plain editorial room — the "see all" page opened by a shelf's "More" card. */
     suspend fun getRoom(id: String) =
-        (if (!useProxy) runCatching { direct.getRoom(id) }
-        else runCatching { api.getRoom(id) }.recoverCatching { if(id=="6503108310") direct.getRoom(id) else throw it }
-            .mapCatching { if(id=="6503108310" && it.sections.isEmpty()) direct.getRoom(id) else it }).map(VideoPlaybackPolicy::room)
+        (if (!useProxy) runCatching { catalog().getRoom(id) }
+        else runCatching { api.getRoom(id) }.recoverCatching { if(id=="6503108310") catalog().getRoom(id) else throw it }
+            .mapCatching { if(id=="6503108310" && it.sections.isEmpty()) catalog().getRoom(id) else it }).map(VideoPlaybackPolicy::room)
 
     suspend fun getMultiRoom(id: String) =
-        (if (!useProxy) runCatching { direct.getMultiRoom(id) }
+        (if (!useProxy) runCatching { catalog().getMultiRoom(id) }
         else runCatching { api.getMultiRoom(id) }).map(VideoPlaybackPolicy::room)
 
     /** A catalog grouping page (e.g. Music Videos = grouping 34). */
     suspend fun getGrouping(id: String) =
         (if (!VideoPlaybackPolicy.allows(id, "grouping")) Result.success(MultiRoomDto(id = id, title = ""))
-        else if (!useProxy) runCatching { direct.getGrouping(id) }
-        else runCatching { api.getGrouping(id) }.recoverCatching { if(id=="34") direct.getGrouping(id) else throw it }
-            .mapCatching { if(id=="34" && it.sections.isEmpty()) direct.getGrouping(id) else it }).map(VideoPlaybackPolicy::room)
+        else if (!useProxy) runCatching { catalog().getGrouping(id) }
+        else runCatching { api.getGrouping(id) }.recoverCatching { if(id=="34") catalog().getGrouping(id) else throw it }
+            .mapCatching { if(id=="34" && it.sections.isEmpty()) catalog().getGrouping(id) else it }).map(VideoPlaybackPolicy::room)
 
     // Genre/mood/decade tile grid (each tile is a curator → category page).
     suspend fun getCategories(): Result<List<CategoryGroup>> =
-        (if (!useProxy) runCatching { direct.getCategories().map { it.toGroup() } }
+        (if (!useProxy) runCatching { catalog().getCategories().map { it.toGroup() } }
         else runCatching {
             api.getCategories().sections.map { s ->
                 CategoryGroup(s.title, s.items.map { Curator(it.id, it.name, it.kind, it.isApple, it.artworkUrl) })
@@ -213,43 +228,43 @@ class MusicRepository @Inject constructor(
         CategoryGroup(title, items.map { Curator(it.id, it.name, it.kind, it.isApple, it.artworkUrl) })
 
     suspend fun getGenres() =
-        (if (!useProxy) direct.genres().map { g -> g.filter { it.name.isNotEmpty() && it.id != "34" } }
+        (if (!useProxy) catalog().genres().map { g -> g.filter { it.name.isNotEmpty() && it.id != "34" } }
         else runCatching { api.getGenres().genres }).map { genres -> genres.filter { VideoPlaybackPolicy.allows(it.id, "genres") } }
 
     suspend fun getGenreContent(id: String) =
-        (if (!useProxy) runCatching { sectionsOf(directBrowse.genreContent(id)) }
+        (if (!useProxy) runCatching { accountRegion(); sectionsOf(directBrowse.genreContent(id)) }
         else runCatching { api.getGenreContent(id) }).map(VideoPlaybackPolicy::home)
 
     suspend fun getRelatedSongs(songId: String) =
-        if (!useProxy) direct.relatedSongs(songId).map { it.filter { VideoPlaybackPolicy.allows(it.id, it.type) }.map(::songFromDto) }
+        if (!useProxy) catalog().relatedSongs(songId).map { it.filter { VideoPlaybackPolicy.allows(it.id, it.type) }.map(::songFromDto) }
         else runCatching { api.getRelatedSongs(songId).songs.filter { VideoPlaybackPolicy.allows(it.id, it.type) }.map(::songFromDto) }
 
     suspend fun getGenreStation(genreId: String) =
-        if (!useProxy) direct.genreStationSongs(genreId).map { it.filter { VideoPlaybackPolicy.allows(it.id, it.type) }.map(::songFromDto) }
+        if (!useProxy) catalog().genreStationSongs(genreId).map { it.filter { VideoPlaybackPolicy.allows(it.id, it.type) }.map(::songFromDto) }
         else runCatching { emptyList<Song>() }
 
     // ── Lyrics ────────────────────────────────────────────────────────────
     suspend fun getLyrics(songId: String, title: String = "", artist: String = "", durationSec: Long = 0) =
         if (!useProxy) runCatching {
-            directLyrics.getLyrics(songId, direct.storefront, title, artist, durationSec)
+            directLyrics.getLyrics(songId, accountRegion(), title, artist, durationSec)
         } else runCatching { api.getLyrics(songId).lines }
 
     /** Warm the lyrics cache for an upcoming song so it shows instantly on switch. */
     suspend fun prefetchLyrics(songId: String, title: String, artist: String, durationSec: Long) {
         if (useProxy) return
-        runCatching { directLyrics.getLyrics(songId, direct.storefront, title, artist, durationSec) }
+        runCatching { directLyrics.getLyrics(songId, accountRegion(), title, artist, durationSec) }
     }
 
     suspend fun getMotion(songId: String) =
-        if (!useProxy) direct.motion(songId) else runCatching { api.getMotion(songId).video }
+        if (!useProxy) catalog().motion(songId) else runCatching { api.getMotion(songId).video }
 
     /** Probe a personalized ra.* station's raw payload (standalone only). */
     suspend fun probeStation(id: String): Result<String> =
-        if (!useProxy) direct.probeStation(id) else Result.success("")
+        if (!useProxy) catalog().probeStation(id) else Result.success("")
 
     /** Animated cover for an editorial playlist; null in proxy mode / user playlists. */
     suspend fun getPlaylistMotion(playlistId: String): Result<String?> =
-        if (!useProxy) direct.playlistMotion(playlistId) else Result.success(null)
+        if (!useProxy) catalog().playlistMotion(playlistId) else Result.success(null)
 
     /** Motion loop for any card (editorial playlist / album / song), or null. Used for
      *  focus-triggered animated artwork on every shelf. Proxy exposes only song→album motion. */
@@ -257,7 +272,7 @@ class MusicRepository @Inject constructor(
         if (useProxy) return@runCatching runCatching { api.getCardMotion(type, id).video }.getOrNull()
         when {
             id.startsWith("pl.") || type == "playlists" -> getPlaylistMotion(id).getOrNull()
-            type == "albums" || id.startsWith("l.")      -> direct.albumMotion(id).getOrNull()
+            type == "albums" || id.startsWith("l.")      -> catalog().albumMotion(id).getOrNull()
             type == "songs"                              -> getMotion(id).getOrNull()
             else -> null
         }
@@ -268,15 +283,43 @@ class MusicRepository @Inject constructor(
         if (!serverPrefs.hasPcServer()) false else runCatching { api.health(); true }.getOrDefault(false)
 
     suspend fun getAppleStatus() =
-        if (!useProxy) direct.appleStatus() else runCatching { api.appleStatus() }
+        if (!useProxy) catalog().appleStatus() else runCatching { api.appleStatus() }
 
     /** Shared account region for metadata recovery; same fallback as normal browsing. */
     val catalogStorefront: String get() = direct.storefront
 
-    /** Pre-warm bearer token + storefront for standalone mode. */
-    suspend fun prepareStandalone() {
-        direct.detectStorefront()
+    // Recommendations and restored songs can both start before /me/storefront completes.
+    private val regionLock = kotlinx.coroutines.sync.Mutex()
+    private var resolvedAccount = -1L
+    private var nextRegionAttempt = 0L
+
+    private suspend fun catalog(): DirectMusicDataSource {
+        accountRegion()
+        return direct
     }
+
+    private suspend fun accountRegion(): String = regionLock.withLock {
+        val generation = mutPrefs.accountGeneration
+        if (resolvedAccount != generation) {
+            direct.resetStorefront()
+            nextRegionAttempt = 0L
+            resolvedAccount = generation
+        }
+        val now = android.os.SystemClock.elapsedRealtime()
+        if (mutPrefs.hasMUT() && now >= nextRegionAttempt) {
+            val found = direct.detectStorefront()
+            if (generation != mutPrefs.accountGeneration) {
+                direct.resetStorefront()
+                throw kotlinx.coroutines.CancellationException("Account changed during storefront lookup")
+            }
+            nextRegionAttempt = now + if (found) 3_600_000L else 15_000L
+            if (com.applemusicktv.BuildConfig.DEBUG)
+                android.util.Log.i("Recommendation", "storefront=${direct.storefront} confirmed=$found")
+        }
+        direct.storefront
+    }
+
+    suspend fun prepareStandalone() { accountRegion() }
 
     // ── Full song stream URL ───────────────────────────────────────────────
     fun streamUrl(songId: String): String =
@@ -289,15 +332,15 @@ class MusicRepository @Inject constructor(
 
     // ── Library ───────────────────────────────────────────────────────────
     suspend fun getLibrarySongs(limit: Int = 25, offset: Int = 0) =
-        if (!useProxy) direct.librarySongs().map { LibrarySongCollection(it.songs.filter { VideoPlaybackPolicy.allows(it.id, it.type) }.map(::songFromDto), it.songsNewestFirst) }
+        if (!useProxy) catalog().librarySongs().map { LibrarySongCollection(it.songs.filter { VideoPlaybackPolicy.allows(it.id, it.type) }.map(::songFromDto), it.songsNewestFirst) }
         else apiCall { api.getLibrarySongs(limit, offset) }.map { LibrarySongCollection(it.songs.filter { VideoPlaybackPolicy.allows(it.id, it.type) }.map(::songFromDto), it.songsNewestFirst) }
 
     suspend fun getLibraryAlbums(limit: Int = 25, offset: Int = 0) =
-        if (!useProxy) direct.libraryAlbums().map { it.albums.filter { VideoPlaybackPolicy.allows(it.id, it.type) }.map(::albumFromDto) }
+        if (!useProxy) catalog().libraryAlbums().map { it.albums.filter { VideoPlaybackPolicy.allows(it.id, it.type) }.map(::albumFromDto) }
         else apiCall { api.getLibraryAlbums(limit, offset).albums.filter { VideoPlaybackPolicy.allows(it.id, it.type) }.map(::albumFromDto) }
 
     suspend fun getLibraryPlaylists(limit: Int = 25) =
-        (if (!useProxy) direct.libraryPlaylists().map { it.playlists }
+        (if (!useProxy) catalog().libraryPlaylists().map { it.playlists }
         else apiCall { api.getLibraryPlaylists(limit).playlists }).map { lists -> lists.filter { !VideoPlaybackPolicy.isVideo(it.playlistType.orEmpty()) } }
 
     // ── Library writes ──────────────────────────────────────────────────
@@ -312,17 +355,58 @@ class MusicRepository @Inject constructor(
 
     /** Append a song to one of the user's editable library playlists. */
     suspend fun addToPlaylist(playlistId: String, song: Song): Result<Unit> {
-        val type = if (song.isMusicVideo) "music-videos" else "songs"
+        val type = song.playlistResourceType
         return if (!useProxy) direct.addToPlaylist(playlistId, song.id, type)
         else runCatching { api.addTrackToPlaylist(playlistId, mapOf("id" to song.id, "type" to type)); Unit }
     }
 
+    internal suspend fun probeLyrics(songId: String, report: (String) -> Unit) =
+        directLyrics.probeLyrics(songId, accountRegion(), report)
+
+    internal data class Translation(val lines: List<String>, val origin: String)
+
+    internal suspend fun translateLinesForSong(songId: String, lines: List<String>, to: String): Translation {
+        if (serverPrefs.hasPcServer() && serverPrefs.serverReachable) {
+            val native = runCatching { api.getLyricTranslation(songId, to) }
+                .onFailure { if (it is kotlinx.coroutines.CancellationException) throw it }.getOrNull()
+            if (native != null && native.lines.isNotEmpty() && isUsefulTranslation(native.lines, lines)) {
+                val source = when (native.source) {
+                    "apple" -> "代理标注 Apple（未核实）"
+                    "machine" -> "代理机翻"
+                    else -> "代理（来源未知）"
+                }
+                return Translation(native.lines, source)
+            }
+        }
+        val direct = directLyrics.translate(lines, to)
+        if (direct.isNotEmpty() || !serverPrefs.hasPcServer() || !serverPrefs.serverReachable)
+            return Translation(direct, "Google 直连或缓存")
+        val fallback = runCatching {
+            api.translate(com.applemusicktv.data.network.TranslateRequest(lines, to)).lines
+        }.onFailure { if (it is kotlinx.coroutines.CancellationException) throw it }.getOrDefault(emptyList())
+        return Translation(fallback, "代理机翻")
+    }
+
+    /** True when a translation looks real: a good share of non-blank lines differ from the source. */
+    private fun isUsefulTranslation(translated: List<String>, original: List<String>): Boolean {
+        if (translated.size != original.size) return false
+        var comparable = 0
+        var changed = 0
+        for (i in original.indices) {
+            val o = original[i].trim(); val t = translated.getOrNull(i)?.trim().orEmpty()
+            if (o.isBlank() || t.isBlank()) continue
+            comparable++
+            if (!t.equals(o, ignoreCase = true)) changed++
+        }
+        return comparable > 0 && changed.toFloat() / comparable >= 0.4f
+    }
+
     suspend fun getPlaylistTracks(id: String) =
-        if (!useProxy) direct.playlistTracks(id).map { it.songs.filter { VideoPlaybackPolicy.allows(it.id, it.type) }.map(::songFromDto) }
+        if (!useProxy) catalog().playlistTracks(id).map { it.songs.filter { VideoPlaybackPolicy.allows(it.id, it.type) }.map(::songFromDto) }
         else apiCall { api.getPlaylistTracks(id).songs.filter { VideoPlaybackPolicy.allows(it.id, it.type) }.map(::songFromDto) }
 
     suspend fun getLibraryArtists(limit: Int = 25) =
-        if (!useProxy) direct.libraryArtists().map { it.map(::artistFromDto) }
+        if (!useProxy) catalog().libraryArtists().map { it.map(::artistFromDto) }
         else apiCall { api.getLibraryArtists(limit).artists.map(::artistFromDto) }
 
     // ── Auth ──────────────────────────────────────────────────────────────
@@ -386,6 +470,7 @@ class MusicRepository @Inject constructor(
         motionUrl      = dto.motionUrl,
         tagline        = dto.tagline,
         wideArtworkUrl = dto.wideArtworkUrl,
+        songAlbum = dto.songAlbum, songDuration = dto.songDuration,
     )
 
     /** Search playlists render as album-style cards; the "pl.*" id routes to the playlist screen. */
@@ -405,3 +490,14 @@ class MusicRepository @Inject constructor(
         editorialNotes = dto.editorialNotes,
     )
 }
+
+internal val Song.playlistResourceType: String
+    get() {
+        val library = id.startsWith("i.") || id.startsWith("l.")
+        return when {
+            isMusicVideo && library -> "library-music-videos"
+            isMusicVideo -> "music-videos"
+            library -> "library-songs"
+            else -> "songs"
+        }
+    }

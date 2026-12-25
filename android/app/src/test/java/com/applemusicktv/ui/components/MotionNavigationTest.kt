@@ -80,17 +80,19 @@ class MotionNavigationTest {
         compose.runOnIdle { tabs.getValue(TopNavTab.ListenNow).requestFocus() }
         for (tab in listOf(TopNavTab.Browse, TopNavTab.Library, TopNavTab.Search)) {
             compose.onRoot().performKeyInput { pressKey(Key.DirectionRight) }
-            compose.runOnIdle { assertEquals(tab, focused); assertEquals(tab, selected) }
+            compose.runOnIdle { assertEquals(tab, focused); assertEquals(TopNavTab.ListenNow, selected) }
         }
         compose.onRoot().performKeyInput { pressKey(Key.DirectionRight) }
-        compose.runOnIdle { assertEquals(TopNavTab.Dev, focused); assertEquals(TopNavTab.Dev, selected) }
+        compose.runOnIdle { assertEquals(TopNavTab.Dev, focused); assertEquals(TopNavTab.ListenNow, selected) }
+        compose.onRoot().performKeyInput { pressKey(Key.DirectionCenter) }
+        compose.runOnIdle { assertEquals(TopNavTab.Dev, selected) }
         compose.onRoot().performKeyInput { pressKey(Key.DirectionRight) }
         compose.runOnIdle { assertEquals(TopNavTab.Dev, focused) }
         compose.onRoot().performKeyInput { pressKey(Key.DirectionLeft) }
-        compose.runOnIdle { assertEquals(TopNavTab.Search, focused); assertEquals(TopNavTab.Search, selected) }
+        compose.runOnIdle { assertEquals(TopNavTab.Search, focused); assertEquals(TopNavTab.Dev, selected) }
         for (tab in listOf(TopNavTab.Library, TopNavTab.Browse, TopNavTab.ListenNow, TopNavTab.NowPlaying)) {
             compose.onRoot().performKeyInput { pressKey(Key.DirectionLeft) }
-            compose.runOnIdle { assertEquals(tab, focused); assertEquals(tab, selected) }
+            compose.runOnIdle { assertEquals(tab, focused); assertEquals(TopNavTab.Dev, selected) }
         }
         compose.onRoot().performKeyInput { pressKey(Key.DirectionLeft) }
         compose.runOnIdle { assertEquals(TopNavTab.NowPlaying, focused) }

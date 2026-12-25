@@ -93,14 +93,18 @@ class BrowsingPageNavigationTest {
         compose.runOnIdle { assertEquals(0f, positions.getValue("home").x, 1f) }
     }
 
-    @Test fun keyboardSelectsEachTabWithoutConfirmDuringTheFade() {
+    @Test fun keyboardPreviewsEachTabAndConfirmsDuringTheFade() {
         mount()
         compose.runOnIdle { tabs.getValue(TopNavTab.ListenNow).requestFocus() }
         compose.mainClock.autoAdvance = false
         compose.onRoot().performKeyInput { pressKey(Key.DirectionRight) }
+        compose.runOnIdle { assertEquals("home", nav.currentDestination?.route) }
+        compose.onRoot().performKeyInput { pressKey(Key.DirectionCenter) }
         advance(64)
         compose.runOnIdle { assertEquals("browse", nav.currentDestination?.route); assertEquals(TopNavTab.Browse, focused) }
         compose.onRoot().performKeyInput { pressKey(Key.DirectionRight) }
+        compose.runOnIdle { assertEquals("browse", nav.currentDestination?.route) }
+        compose.onRoot().performKeyInput { pressKey(Key.DirectionCenter) }
         compose.runOnIdle { assertEquals("library", nav.currentDestination?.route); assertEquals(TopNavTab.Library, focused) }
         advance(640)
         compose.runOnIdle {
@@ -110,10 +114,12 @@ class BrowsingPageNavigationTest {
         }
     }
 
-    @Test fun leftFromListenNowEntersPlayerWithoutConfirm() {
+    @Test fun leftFromListenNowWaitsForConfirmToEnterPlayer() {
         mount()
         compose.runOnIdle { tabs.getValue(TopNavTab.ListenNow).requestFocus() }
         compose.onRoot().performKeyInput { pressKey(Key.DirectionLeft) }
+        compose.runOnIdle { assertEquals("home", nav.currentDestination?.route) }
+        compose.onRoot().performKeyInput { pressKey(Key.DirectionCenter) }
         compose.runOnIdle {
             assertEquals("now_playing", nav.currentDestination?.route)
             assertEquals(TopNavTab.NowPlaying, focused)

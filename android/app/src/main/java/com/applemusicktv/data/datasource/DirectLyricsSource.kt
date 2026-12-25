@@ -28,6 +28,39 @@ class DirectLyricsSource @Inject constructor(
 
     // Third-party lyrics must never share Apple credentials or the Apple interceptor.
     private val publicHttp = OkHttpClient()
+    private val translations = android.util.LruCache<String, String>(2000)
+
+    suspend fun translate(lines: List<String>, to: String): List<String> = withContext(Dispatchers.IO) {
+        val result = mutableMapOf<String, String>()
+        val missing = lines.distinct().filter { it.isNotBlank() }.filter { line ->
+            val hit = translations.get("$to\n$line")
+            if (hit != null) result[line] = hit
+            hit == null
+        }
+        // Limit encoded URL length and discard malformed batches instead of shifting timestamps.
+        for (batch in missing.chunked(10)) {
+            val joined = batch.joinToString("\n␞\n")
+            val url = "https://translate.googleapis.com/translate_a/single?client=gtx&sl=auto&tl=" +
+                java.net.URLEncoder.encode(to, "UTF-8") + "&dt=t&q=" + java.net.URLEncoder.encode(joined, "UTF-8")
+            try {
+                val response = publicHttp.newCall(Request.Builder().url(url).build()).awaitTextResponse()
+                if (response.code != 200) break
+                val chunks = JSONArray(response.body).getJSONArray(0)
+                val parts = buildString {
+                    for (i in 0 until chunks.length()) append(chunks.getJSONArray(i).optString(0, ""))
+                }.split("␞").map { it.trim() }
+                if (parts.size != batch.size) continue
+                batch.zip(parts).forEach { (original, translated) ->
+                    if (translated.isNotBlank()) {
+                        translations.put("$to\n$original", translated)
+                        result[original] = translated
+                    }
+                }
+            } catch (e: CancellationException) { throw e }
+              catch (_: Exception) { break }
+        }
+        if (result.isEmpty()) emptyList() else lines.map { result[it].orEmpty() }
+    }
 
     // Prefetched / previously-resolved lyrics, keyed by songId. Lets the N+1
     // prefetch warm the next song's lyrics so they appear instantly on switch.
@@ -49,22 +82,13 @@ class DirectLyricsSource @Inject constructor(
         artist: String = "",
         durationSec: Long = 0,
     ): List<LyricLine> = withContext(Dispatchers.IO) {
-        cached(songId)?.let { return@withContext it }
-        val bearer = appleClient.getBearer()
-        val mut = mutPrefs.getMUT()
-        Log.i("DirectLyrics", "getLyrics song=$songId sf=$storefront bearerLen=${bearer.length} mutLen=${mut.length} title='$title' artist='$artist'")
-        if (bearer.isEmpty() || mut.isEmpty()) return@withContext emptyList()
-
-        val headers = mapOf(
-            "Authorization" to "Bearer $bearer",
-            "Media-User-Token" to mut,
-            "Origin" to "https://music.apple.com",
-            "User-Agent" to "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15",
-        )
+        val cacheKey = "${mutPrefs.accountGeneration}:$storefront:$songId"
+        cached(cacheKey)?.let { return@withContext it }
+        if (!mutPrefs.hasMUT() || appleClient.getBearer().isEmpty()) return@withContext emptyList()
 
         // 1. Try Apple TTML (syllable-lyrics then lyrics)
         val isLibrary = songId.startsWith("i.")
-        val sf = storefront.ifEmpty { "cn" }
+        val sf = storefront.ifEmpty { "us" }
 
         // Apple's lyrics relationships live ONLY on the CATALOG song. A library id (i.*) 400s
         // ("No relationship found matching 'syllable-lyrics'") on both the library endpoint and
@@ -72,16 +96,71 @@ class DirectLyricsSource @Inject constructor(
         // always fell to lrclib. Resolve i.* → catalog id first, exactly like the proxy does.
         val catalogId = if (isLibrary) resolveCatalogId(songId) else songId
 
-        val ttmlLines = if (catalogId.isNotEmpty()) tryAppleTtml(catalogId, sf, isLibrary = false, headers) else emptyList()
-        if (ttmlLines.isNotEmpty()) return@withContext ttmlLines.also { store(songId, it) }
+        val ttmlLines = if (catalogId.isNotEmpty()) tryAppleTtml(catalogId, sf) else emptyList()
+        if (ttmlLines.isNotEmpty()) return@withContext ttmlLines.also { store(cacheKey, it) }
 
         // 2. lrclib fallback
         if (title.isNotEmpty() && artist.isNotEmpty()) {
             val lrc = tryLrclib(title, artist, durationSec)
-            if (lrc.isNotEmpty()) return@withContext lrc.also { store(songId, it) }
+            if (lrc.isNotEmpty()) return@withContext lrc.also { store(cacheKey, it) }
         }
 
         emptyList()
+    }
+
+    /** User-initiated, Apple-only checks. No response text goes to UI, logs or disk. */
+    internal suspend fun probeLyrics(songId: String, storefront: String,
+                                     report: (String) -> Unit) = withContext(Dispatchers.IO) {
+        if (mutPrefs.getMUT().isBlank()) {
+            report("请先完成 Apple Music 授权")
+            return@withContext
+        }
+        if (!songId.matches(Regex("""(?:i[.][a-zA-Z0-9_-]+|[0-9]+)"""))) {
+            report("请选择普通曲库歌曲")
+            return@withContext
+        }
+        val id = if (songId.startsWith("i.")) resolveCatalogId(songId) else songId
+        if (!id.matches(Regex("[0-9]+"))) {
+            report("未找到目录歌曲，请从搜索结果播放")
+            return@withContext
+        }
+        val sf = storefront.lowercase().takeIf { it.matches(Regex("[a-z]{2}")) } ?: "us"
+        val base = "https://amp-api-edge.music.apple.com/v1/catalog/$sf/songs/$id"
+        val client = httpClient.newBuilder().followRedirects(false).retryOnConnectionFailure(false).build()
+        val rows = mutableListOf<String>()
+        val variants = listOf("原始" to "", "扩展" to "?extend=ttmlLocalizations",
+            "中文" to "?l=zh-Hans-CN", "同时" to "?extend=ttmlLocalizations&l=zh-Hans-CN")
+        for ((label, suffix) in listOf("逐字" to "syllable-lyrics", "逐行" to "lyrics")) {
+            val analyzer = LyricProbe()
+            for ((mode, query) in variants) {
+                val name = "$label · $mode"
+                report((rows + "$name|…").joinToString("\n"))
+                val request = Request.Builder().url("$base/$suffix$query").apply {
+                    if ("l=zh" in query) header("Accept-Language", "zh-Hans-CN")
+                }.build()
+                val response = try {
+                    kotlinx.coroutines.withTimeoutOrNull(8000L) { client.newCall(request).awaitTextResponse() }
+                } catch (e: CancellationException) { throw e } catch (_: Exception) { null }
+                val result = when {
+                    response == null -> "网络异常或超时"
+                    response.code != 200 -> "HTTP ${response.code}"
+                    else -> try {
+                        val c = analyzer.inspect(response.body, requestedChinese = "l=zh" in query)
+                        val field = if (c.extended) "有" else "无"
+                        val rate = c.percent?.let { "$it%" } ?: "—"
+                        "200|$field / ${c.documents}|${c.original}|${c.chinese}|${c.matched} ($rate)|${c.localized}|${c.readings}" +
+                            if (c.invalid > 0) " ⚠" else ""
+                    } catch (_: Exception) { "200    响应格式未识别" }
+                }
+                rows += "$name|$result"
+                if (response == null || response.code in listOf(401,403,429)) {
+                    report(rows.joinToString("\n") + "\n已停止，请检查网络或授权。若为 429，请稍后再试。")
+                    return@withContext
+                }
+                kotlinx.coroutines.delay(250)
+            }
+        }
+        report(rows.joinToString("\n"))
     }
 
     /** Library song (i.*) → its catalog song id via the catalog relationship. "" if none. */
@@ -102,37 +181,28 @@ class DirectLyricsSource @Inject constructor(
         }
     }
 
-    private suspend fun tryAppleTtml(
-        songId: String,
-        sf: String,
-        isLibrary: Boolean,
-        headers: Map<String, String>,
-    ): List<LyricLine> {
-        val bases = buildList {
-            if (isLibrary) add("https://amp-api-edge.music.apple.com/v1/me/library/songs/$songId")
-            add("https://amp-api-edge.music.apple.com/v1/catalog/$sf/songs/$songId")
-        }
-        // Suffix-major, base-minor: exhaust the word-timed syllable-lyrics across EVERY
-        // endpoint before ever settling for line-only "lyrics". A library song whose
-        // library relationship only carries line lyrics used to short-circuit here and
-        // never reach the catalog's syllable-lyrics — so word-by-word silently vanished.
+    private suspend fun tryAppleTtml(songId: String, sf: String): List<LyricLine> {
+        val base = "https://amp-api-edge.music.apple.com/v1/catalog/$sf/songs/$songId"
         for (suffix in listOf("syllable-lyrics", "lyrics")) {
-            for (base in bases) {
+            // The localized response includes the timed original. Some storefronts or
+            // tracks only support the plain relationship, so retain that fallback.
+            for (query in listOf("?extend=ttmlLocalizations&l=zh-Hans-CN", "")) {
                 try {
-                    // NOTE: the @Named("direct") client's interceptor already attaches
-                    // Authorization/Media-User-Token/Origin/User-Agent. Adding them here
-                    // too produced a DUPLICATE Authorization header → Apple edge 400s.
-                    val req = Request.Builder().url("$base/$suffix").build()
+                    val req = Request.Builder().url("$base/$suffix$query").build()
                     val resp = httpClient.newCall(req).awaitTextResponse()
-                    val body = resp.body
-                    Log.i("DirectLyrics", "TTML $suffix http=${resp.code} base=${base.substringAfterLast('/')} body=${body.take(160)}")
-                    val ttml = JSONObject(body).optJSONArray("data")
-                        ?.optJSONObject(0)?.optJSONObject("attributes")?.optString("ttml") ?: continue
-                    if (ttml.isBlank()) continue
-                    val lines = parseTtml(ttml)
-                    if (lines.isNotEmpty()) {
-                        Log.d("DirectLyrics", "Apple $suffix: ${lines.size} lines for $songId")
-                        return lines
+                    if (resp.code in listOf(401, 403, 429)) return emptyList()
+                    if (resp.code != 200) continue
+                    val attrs = JSONObject(resp.body).optJSONArray("data")
+                        ?.optJSONObject(0)?.optJSONObject("attributes") ?: continue
+                    for (field in listOf("ttmlLocalizations", "ttml")) {
+                        val xml = attrs.opt(field) as? String ?: continue
+                        if (xml.isBlank()) continue
+                        val lines = parseTtml(xml)
+                        if (lines.isNotEmpty()) {
+                            if (com.applemusicktv.BuildConfig.DEBUG) Log.i("DirectLyrics",
+                                "Apple sf=$sf $suffix $field rows=${lines.size} zh=${lines.count { it.appleChinese != null }}")
+                            return lines
+                        }
                     }
                 } catch (e: CancellationException) { throw e } catch (_: Exception) {}
             }
@@ -184,6 +254,8 @@ class DirectLyricsSource @Inject constructor(
 
     private fun parseTtml(ttml: String): List<LyricLine> {
         val tree = buildTree(tokenize(ttml))
+        val translated = if ("translation" in ttml)
+            runCatching { LyricProbe().chineseByKey(ttml) }.getOrDefault(emptyMap()) else emptyMap()
         val pNodes = findAll(tree, "p")
         val lines = mutableListOf<LyricLine>()
         for (p in pNodes) {
@@ -216,7 +288,8 @@ class DirectLyricsSource @Inject constructor(
             // Keep the original paragraph spacing instead of inserting a space per timestamp.
             val text = paragraphText(p, omitBackground = true).replace(Regex("\\s+"), " ").trim()
             if (text.isBlank()) continue
-            lines.add(LyricLine(startMs, endMs, text, words, background))
+            val id = attr(p.attrs, "key") ?: attr(p.attrs, "id")
+            lines.add(LyricLine(startMs, endMs, text, words, background, appleChinese = translated[id]))
         }
         return lines
     }

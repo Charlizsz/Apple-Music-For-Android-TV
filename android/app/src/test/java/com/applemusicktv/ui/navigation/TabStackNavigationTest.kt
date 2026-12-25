@@ -110,20 +110,30 @@ class TabStackNavigationTest {
             }
         }
     }
-    @Test fun actualRemoteCanFocusSearchFromBothLibraryAndAvatarWithoutConfirm() {
+    @Test fun actualRemoteConfirmsSearchFromLibraryAndAvatar() {
         mount(header=true,input=InputMode.Keyboard)
         compose.runOnIdle {focuses.getValue(TopNavTab.Library).requestFocus()};compose.waitForIdle()
+        compose.onRoot().performKeyInput {pressKey(Key.DirectionCenter)}
+        compose.waitForIdle();assertRoute(Screen.Library.route)
         repeat(6) {
             compose.onRoot().performKeyInput {pressKey(Key.DirectionRight)}
+            compose.waitForIdle();assertRoute(Screen.Library.route)
+            compose.onRoot().performKeyInput {pressKey(Key.DirectionCenter)}
             compose.waitForIdle();assertRoute(Screen.Search.route)
             compose.onNodeWithContentDescription(TopNavTab.Search.label).assertIsFocused()
             compose.onRoot().performKeyInput {pressKey(Key.DirectionRight)}
+            compose.waitForIdle();assertRoute(Screen.Search.route)
+            compose.onRoot().performKeyInput {pressKey(Key.DirectionCenter)}
             compose.waitForIdle();assertRoute(Screen.DevMenu.route)
             compose.onNodeWithContentDescription(com.applemusicktv.i18n.tr(com.applemusicktv.R.string.msg_292)).assertIsFocused()
             compose.onRoot().performKeyInput {pressKey(Key.DirectionLeft)}
+            compose.waitForIdle();assertRoute(Screen.DevMenu.route)
+            compose.onRoot().performKeyInput {pressKey(Key.DirectionCenter)}
             compose.waitForIdle();assertRoute(Screen.Search.route)
             compose.onNodeWithContentDescription(TopNavTab.Search.label).assertIsFocused()
             compose.onRoot().performKeyInput {pressKey(Key.DirectionLeft)}
+            compose.waitForIdle();assertRoute(Screen.Search.route)
+            compose.onRoot().performKeyInput {pressKey(Key.DirectionCenter)}
             compose.waitForIdle();assertRoute(Screen.Library.route)
         }
     }

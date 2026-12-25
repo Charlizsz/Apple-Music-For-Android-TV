@@ -127,9 +127,9 @@ class CatalogSongRecoveryTest {
         val found=resolver().find(song,"cn","fixture","fixture")!!
         assertNull(found.artworkUrl);assertNull(found.artworkBgColor)
     }
-    @Test fun blankRegionUsesChinaAndMissingCredentialsOrVideoMakeNoRequests()=runBlocking {
+    @Test fun blankRegionUsesUSAndMissingCredentialsOrVideoMakeNoRequests()=runBlocking {
         hits=listOf(row());assertEquals("1854817602",find(sf=""))
-        assertTrue(requests.last().url.encodedPath.contains("/cn/"))
+        assertTrue(requests.last().url.encodedPath.contains("/us/"))
         requests.clear()
         val r=resolver()
         assertNull(r.find(song,"cn","","fixture"))

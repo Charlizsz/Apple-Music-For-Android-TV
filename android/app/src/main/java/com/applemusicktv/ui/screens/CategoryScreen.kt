@@ -160,7 +160,7 @@ internal fun CategoryContent(
                                                 isCurator  -> onCuratorClick(dto.id)
                                                 isStation  -> playerVm?.playStation(dto.id, (dto.artworkUrl ?: "").replace("{w}", "600").replace("{h}", "600").replace("{f}", "jpg"), dto.title)
                                                 isArtist   -> onArtistClick(dto.id)
-                                                isSong     -> playerVm?.playSong(Album(id = dto.id, title = dto.title, artistName = dto.artistName, artworkUrl = dto.artworkUrl, artworkBgColor = dto.artworkBgColor, type = "songs"))
+                                                isSong     -> playerVm?.playSong(Album(id = dto.id, title = dto.title, artistName = dto.artistName, artworkUrl = dto.artworkUrl, artworkBgColor = dto.artworkBgColor, type = "songs", songAlbum = dto.songAlbum, songDuration = dto.songDuration))
                                                 isPlaylist -> onPlaylistClick(dto.id, dto.title, (dto.artworkUrl ?: "").replace("{w}", "500").replace("{h}", "500").replace("{f}", "jpg"))
                                                 else       -> onAlbumClick(dto.id)
                                             }

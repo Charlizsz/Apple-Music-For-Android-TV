@@ -234,6 +234,10 @@ class AppleDirectClient @Inject constructor(
     internal suspend fun findReplacementCatalogSong(song: com.applemusicktv.data.model.Song, mut: String, storefront: String): RecoveredCatalogSong? =
         CatalogSongRecovery(http).find(song, storefront, getBearer(), mut)
 
+    // Keep only the reason, never a response body. Background prefetches have separate IDs.
+    private val restrictedItems = android.util.LruCache<String, Boolean>(32)
+    internal fun contentRestricted(songId: String) = restrictedItems.get(songId) == true
+
     suspend fun getWebPlayback(songId: String, bearer: String, mut: String): WebPlaybackResult =
         withContext(Dispatchers.IO) {
             // Apple's webPlayback wants a library song under "universalLibraryId"
@@ -254,7 +258,7 @@ class AppleDirectClient @Inject constructor(
             }
 
             var entry: JSONObject? = null
-            var lastBody = ""
+            restrictedItems.remove(songId)
             for ((field, value) in attempts) {
                 val bodyStr = """{"$field":"$value","language":"en-US"}"""
                 val resp = http.newCall(
@@ -266,15 +270,18 @@ class AppleDirectClient @Inject constructor(
                         .addHeader("Origin",        "https://music.apple.com")
                         .build()
                 ).awaitTextResponse()
-                lastBody = resp.body
-                Log.d("AppleDirectClient", "webPlayback[$field] http=${resp.code} bearerLen=${bearer.length} body=${lastBody.take(200)}")
-                val json = JSONObject(lastBody)
+                val json = JSONObject(resp.body)
+                if (isExplicitRestriction(json.optJSONObject("dialog")?.optString("message"))) {
+                    restrictedItems.put(songId, true)
+                    Log.i("Recommendation", "Apple declined item: explicit content restriction")
+                    break
+                }
                 if (json.has("songList") && json.getJSONArray("songList").length() > 0) {
                     entry = json.getJSONArray("songList").getJSONObject(0)
                     break
                 }
             }
-            if (entry == null) error("webPlayback rejected both forms: ${lastBody.take(200)}")
+            if (entry == null) error(if (contentRestricted(songId)) "Apple content restriction" else "Apple returned no playback item")
             val adamId = entry.getString("songId")
             val assets = entry.getJSONArray("assets")
 
@@ -764,3 +771,6 @@ class AppleDirectClient @Inject constructor(
         }
     }
 }
+
+internal fun isExplicitRestriction(message: String?): Boolean =
+    message?.contains("explicit content restriction", ignoreCase = true) == true

@@ -6,3 +6,6 @@
 
 # Local FFmpeg jar has no bundled consumer rules; its JNI library resolves these names.
 -keep class androidx.media3.decoder.ffmpeg.** { *; }
+
+# IPADIC resolves dictionaries relative to tokenizer class names.
+-keep class com.atilika.kuromoji.** { *; }

@@ -89,7 +89,7 @@ fun TopNavBar(
 ) {
     val selectionTransition = updateTransition(selected, label = "topTabSelection")
     var pillTab by remember { mutableStateOf(selected) }
-    val inputModeManager=androidx.compose.ui.platform.LocalInputModeManager.current
+    var cursor by remember { mutableStateOf<TopNavTab?>(null) }
     val localTabFocus = remember { TopNavTab.entries.associateWith { FocusRequester() } }
     val tabFocus = remember(tabFocusRequesters) { TopNavTab.entries.associateWith {
         tabFocusRequesters[it] ?: localTabFocus.getValue(it)
@@ -101,22 +101,24 @@ fun TopNavBar(
     val tabBounds = remember { mutableStateMapOf<TopNavTab, Rect>() }
     var avatarFocused by remember { mutableStateOf(false) }
     var capsuleOrigin by remember { mutableStateOf(Offset.Zero) }
-    val selectedTarget = tabBounds[selected]?.let { rect ->
+    // The pill follows the remote. The accent stays on the page until OK is pressed.
+    val highlighted = cursor ?: selected
+    val selectedTarget = tabBounds[highlighted]?.let { rect ->
         Rect(rect.left - capsuleOrigin.x, rect.top - capsuleOrigin.y,
             rect.right - capsuleOrigin.x, rect.bottom - capsuleOrigin.y)
     }
     val pillX = remember { Animatable(0f) }; val pillY = remember { Animatable(0f) }
     val pillWidth = remember { Animatable(0f) }; val pillHeight = remember { Animatable(0f) }
     var pillReady by remember { mutableStateOf(false) }
-    LaunchedEffect(selectedTarget, selected) {
+    LaunchedEffect(selectedTarget, highlighted) {
         val previousTab = pillTab
-        pillTab = selected
+        pillTab = highlighted
         val rect = selectedTarget ?: return@LaunchedEffect
         if (!pillReady) {
             pillX.snapTo(rect.left); pillY.snapTo(rect.top)
             pillWidth.snapTo(rect.width); pillHeight.snapTo(rect.height); pillReady = true
         } else coroutineScope {
-            val duration = com.applemusicktv.ui.navigation.TabMotion.selectionDuration(previousTab, selected)
+            val duration = com.applemusicktv.ui.navigation.TabMotion.selectionDuration(previousTab, highlighted)
             val motion = tween<Float>(duration, easing = com.applemusicktv.ui.navigation.TabMotion.easing)
             launch { pillX.animateTo(rect.left, motion) }; launch { pillY.animateTo(rect.top, motion) }
             launch { pillWidth.animateTo(rect.width, motion) }; launch { pillHeight.animateTo(rect.height, motion) }
@@ -134,7 +136,7 @@ fun TopNavBar(
             focusBorderAlpha.animateTo(0f, tween(200, easing = LinearEasing))
         }
     }
-    val avatarActive = avatarFocused || selected == TopNavTab.Dev
+    val avatarActive = avatarFocused || (selected == TopNavTab.Dev && cursor == null)
     val avatarScale by animateFloatAsState(if (avatarActive) 1.10f else 1f, tween(TabSelectionDurationMillis), label = "avatarFocusScale")
 
     // Rebalance the existing 20dp vertical padding: content moves down by 8dp,
@@ -147,12 +149,11 @@ fun TopNavBar(
             verticalAlignment = Alignment.CenterVertically) {
             Box(Modifier.widthIn(max = capsuleMaxWidth)
                 .testTag("topNavCapsule")
-                .background(com.applemusicktv.ui.theme.AppPalette.adaptive(Color(0xFFF0F0F3), Color(0xFF29292D)), shape)
+                .background(com.applemusicktv.ui.theme.AppPalette.adaptive(Color(0xFFF0F0F3), Color(0xFF29292D)).copy(alpha = .84f), shape)
                 .border(0.75.dp, com.applemusicktv.ui.theme.AppPalette.adaptive(Color(0xFFDADADD), Color(0xFF48484D)), shape)
                 .onGloballyPositioned { capsuleOrigin = it.positionInWindow() }) {
-                // A single white pill represents both keyboard focus and selection.
                 Canvas(Modifier.matchParentSize()) {
-                    if (selectedTarget != null && pillReady) {
+                    if (!avatarFocused && selectedTarget != null && pillReady) {
                         val origin = Offset(pillX.value, pillY.value)
                         val pillSize = Size(pillWidth.value, pillHeight.value)
                         drawRoundRect(com.applemusicktv.ui.theme.AppPalette.adaptive(Color.White, Color(0xFF48484D)), topLeft = origin, size = pillSize,
@@ -185,7 +186,7 @@ fun TopNavBar(
                             }
                             .onFocusChanged {
                                 onTabFocusChanged(tab, it.isFocused)
-                                if (it.isFocused && inputModeManager.inputMode == androidx.compose.ui.input.InputMode.Keyboard) onSelect(tab)
+                                if (it.isFocused) cursor = tab else if (cursor == tab) cursor = null
                             }
                             .focusProperties {
                                 canFocus = focusEnabled
@@ -210,7 +211,6 @@ fun TopNavBar(
                 .onFocusChanged {
                     avatarFocused = it.isFocused
                     onTabFocusChanged(TopNavTab.Dev, it.isFocused)
-                    if (it.isFocused && inputModeManager.inputMode == androidx.compose.ui.input.InputMode.Keyboard) onSelect(TopNavTab.Dev)
                 }
                 .focusProperties {
                     canFocus = focusEnabled

@@ -17,6 +17,10 @@ object VideoPlaybackPolicy {
     fun home(response: HomeResponse) = response.copy(sections = sections(response.sections))
     fun room(response: MultiRoomDto) = response.copy(sections = sections(response.sections))
     fun artist(response: ArtistFullDto) = response.copy(
+        // Apple also lists its video-only Essentials series under the regular playlists type.
+        playlists = response.playlists.filter { pl ->
+            allows(pl.id, pl.type) && !pl.title.trim().endsWith("Music Video Essentials", ignoreCase = true)
+        },
         musicVideos = emptyList(), topSongs = response.topSongs.filter { allows(it.id, it.type) },
         latestRelease = response.latestRelease?.takeIf { allows(it.id, it.type) },
         albums = response.albums.filter { allows(it.id, it.type) },

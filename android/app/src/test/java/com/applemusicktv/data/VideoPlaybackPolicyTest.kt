@@ -54,4 +54,10 @@ class VideoPlaybackPolicyTest {
         val album=card("a");val out=VideoPlaybackPolicy.artist(ArtistFullDto("1","artist",null,topSongs=listOf(dto("s"),dto("v","music-videos")),musicVideos=listOf(dto("v","music-videos")),albums=listOf(album)))
         assertTrue(out.musicVideos.isEmpty());assertEquals(listOf(album),out.albums);assertEquals(listOf("s"),out.topSongs.map { it.id })
     }
+    @Test fun artistPlaylistsSkipVideoEssentialsButKeepAudio() {
+        val audio = card("pl.audio","playlists").copy(title="Video Games Essentials")
+        val mv = card("pl.mv","playlists").copy(title="Example Music Video Essentials")
+        val artist = ArtistFullDto("artist","Example",null,playlists=listOf(mv,audio,card("v","music-videos")))
+        assertEquals(listOf(audio),VideoPlaybackPolicy.artist(artist).playlists)
+    }
 }

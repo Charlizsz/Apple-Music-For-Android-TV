@@ -23,6 +23,8 @@ data class Album(
     val color:          Long         = 0xFF1A1A2E,
     val dateAdded: String? = null,
     val additionOrder: Int? = null,
+    val songAlbum: String = "",
+    val songDuration: Long = 0L,
 ) {
     fun artworkUrl(size: Int) = artworkUrl
         ?.replace("{w}", "$size")

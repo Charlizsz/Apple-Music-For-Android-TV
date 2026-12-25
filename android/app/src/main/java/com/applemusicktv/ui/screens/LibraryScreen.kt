@@ -2,6 +2,7 @@ package com.applemusicktv.ui.screens
 
 import com.applemusicktv.i18n.tr
 import com.applemusicktv.ui.components.menuInitialFocus
+import com.applemusicktv.ui.components.ArtistPortraitRow
 import com.applemusicktv.R
 
 import com.applemusicktv.ui.components.focusedArtworkBorder
@@ -523,14 +524,9 @@ private fun ArtistList(artists: List<Artist>, onArtistClick: (String) -> Unit, o
     if (artists.isEmpty()) { Box(Modifier.fillMaxSize(), Alignment.Center) { Text(tr(R.string.msg_126), color = com.applemusicktv.ui.theme.AppPalette.adaptive(Color(0xFF8E8E93), Color(0xFFA3A3AA))) }; return }
     LazyColumn(state = listState, modifier = Modifier.fillMaxSize(), contentPadding = PaddingValues(start = 32.dp, top = 24.dp, bottom = 24.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
         itemsIndexed(artists, key = { _, item -> item.id }) { index, artist ->
-            Surface(onClick = { onArtistClick(artist.id) }, modifier = Modifier.fillMaxWidth().returnToTabOnUp(if (index == 0) onReturnToTab else null), shape = ClickableSurfaceDefaults.shape(RoundedCornerShape(8.dp)),
-                colors = ClickableSurfaceDefaults.colors(containerColor = Color.Transparent, focusedContainerColor = com.applemusicktv.ui.theme.AppPalette.adaptive(Color(0xFFF5F5F7), Color(0xFF222225))), scale = ClickableSurfaceDefaults.scale(focusedScale = 1.0f)) {
-                Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Box(Modifier.size(44.dp).clip(RoundedCornerShape(50)).background(com.applemusicktv.ui.theme.AppPalette.adaptive(Color(0xFFE8E8ED), Color(0xFF38383D)))) {
-                        if (artist.artworkUrl != null) AsyncImage(model = artist.artworkUrl(88), contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
-                    }
-                    Text(artist.name, fontSize = 14.sp, color = com.applemusicktv.ui.theme.AppPalette.primary, fontWeight = FontWeight.Medium)
-                }
+            ArtistPortraitRow(artist.name, artist.artworkUrl,
+                Modifier.fillMaxWidth().returnToTabOnUp(if (index == 0) onReturnToTab else null)) {
+                onArtistClick(artist.id)
             }
         }
     }

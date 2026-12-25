@@ -57,7 +57,7 @@ class HomeViewModel @Inject constructor(
         // and doing it in init on the UI thread froze startup (hundreds of ms / multi-second stalls).
         viewModelScope.launch {
             val cached = withContext(kotlinx.coroutines.Dispatchers.IO) {
-                runCatching { prefs.getString("sections_audio_v75")?.let { adapter.fromJson(it) } }.getOrNull()
+                runCatching { prefs.getString("sections_audio_v9_region")?.let { adapter.fromJson(it) } }.getOrNull()
             }
             if (loadJob == null && !cached.isNullOrEmpty() && _state.value.sections.isEmpty()) {
                 _state.value = HomeUiState(isLoading = true, sections = cached)
@@ -90,7 +90,7 @@ class HomeViewModel @Inject constructor(
                         _state.value = HomeUiState(isLoading = false, sections = show)
                         if (fresh) {   // only cache a genuinely personalized feed
                             launch(kotlinx.coroutines.Dispatchers.IO) {
-                                runCatching { prefs.putString("sections_audio_v75", adapter.toJson(sections)) }
+                                runCatching { prefs.putString("sections_audio_v9_region", adapter.toJson(sections)) }
                             }
                         }
                         // A non-personalized fetch isn't the final word — recs may recover on a later

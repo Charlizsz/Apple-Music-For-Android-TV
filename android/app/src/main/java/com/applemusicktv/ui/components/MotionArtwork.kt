@@ -25,6 +25,7 @@ fun MotionArtwork(
     modifier: Modifier = Modifier,
     startDelayMs: Long = 1000L,
     maxVideoSize: Int = 480,
+    artistBackground: Boolean = false,
 ) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -38,20 +39,22 @@ fun MotionArtwork(
         lifecycleOwner.lifecycle.addObserver(observer)
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
-    val requested = play && foreground && LocalMotionArtworkEnabled.current
+    val requested = play && foreground && (artistBackground || LocalMotionArtworkEnabled.current)
     var settled by remember(url) { mutableStateOf(false) }
     LaunchedEffect(url, requested, startDelayMs) {
         if (requested) { kotlinx.coroutines.delay(startDelayMs); settled = true }
         else settled = false
     }
-    val exo = remember(url, settled, requested, maxVideoSize) {
+    val exo = remember(url, settled, requested, maxVideoSize, artistBackground) {
         if (!settled || !requested) null else {
             val selector = androidx.media3.exoplayer.trackselection.DefaultTrackSelector(context).apply {
                 parameters = buildUponParameters().setMaxVideoSize(maxVideoSize, maxVideoSize)
-                    .setMaxVideoBitrate(1_500_000).setTrackTypeDisabled(C.TRACK_TYPE_AUDIO, true).build()
+                    .setMaxVideoBitrate(if (artistBackground) 6_000_000 else 1_500_000).setTrackTypeDisabled(C.TRACK_TYPE_AUDIO, true).build()
             }
             ExoPlayer.Builder(context).setTrackSelector(selector).build().apply {
-                setMediaItem(MediaItem.fromUri(url))
+                setMediaItem(if (artistBackground && url.contains(".m3u8", true))
+                    MediaItem.Builder().setUri(url).setMimeType(androidx.media3.common.MimeTypes.APPLICATION_M3U8).build()
+                else MediaItem.fromUri(url))
                 repeatMode = Player.REPEAT_MODE_ALL
                 volume = 0f
                 playWhenReady = true
@@ -61,7 +64,11 @@ fun MotionArtwork(
     var ready by remember(exo) { mutableStateOf(false) }
     DisposableEffect(exo) {
         val listener = object : Player.Listener {
-            override fun onRenderedFirstFrame() { ready = true }
+            override fun onRenderedFirstFrame() {
+                ready = true
+                if (artistBackground && com.applemusicktv.BuildConfig.DEBUG)
+                    android.util.Log.i("ArtistPage", "Background first frame")
+            }
             override fun onPlayerError(error: androidx.media3.common.PlaybackException) { ready = false }
         }
         exo?.addListener(listener)

@@ -31,10 +31,14 @@ class MutPreferences @Inject constructor(@ApplicationContext context: Context) {
         }
     }
     fun isVerified(token: String) = token.isNotEmpty() && token == getMUT() && token == verifiedToken
+    @Volatile var accountGeneration = 0L
+        private set
     @Synchronized fun setMUT(token: String) {
         if (getMUT() != token) { verifiedToken = null; _authorizationRevision.value = 0L }
-        if (getMUT() != token) avatars.clear()
+        val changed = getMUT() != token
+        if (changed) avatars.clear()
         prefs.edit { putString("mut", token) }
+        if (changed) accountGeneration++
     }
     @Synchronized fun cachedAvatar(token: String): java.io.File? =
         if (getMUT() == token) avatars.read(token) else null

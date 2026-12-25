@@ -164,6 +164,8 @@ fun NowPlayingScreen(
     val playbackState by playerVm.state.collectAsState()
     val artworkCentered by playerVm.artworkCentered.collectAsState()
     val state = playbackState.stationPresentation()
+    val displayedLyrics = annotatedLyrics(playerVm, state.currentSong?.id, state.lyrics,
+        state.translationTarget, state.showReadings)
     val fontState = com.applemusicktv.ui.theme.LocalAppFontState.current
     val song = state.currentSong
     val toggleCount by navVm.toggleQueue.collectAsState()
@@ -410,7 +412,7 @@ fun NowPlayingScreen(
         FadeThrough(fullScreenLyrics || albumWall, Modifier.fillMaxSize()) { displayedFullScreen ->
             if (displayedFullScreen) {
                 FullScreenLyrics(
-                    lyrics = state.lyrics, progressState = smoothProgress, offsetMs = state.avLyricsMs,
+                    lyrics = displayedLyrics, progressState = smoothProgress, offsetMs = state.avLyricsMs,
                     song = state.currentSong ?: song, isPlaying = state.isPlaying, onSeek = { playerVm.player.seekTo(it) },
                     onPrev = playerVm::prev, onPlayPause = playerVm::togglePlayPause, onNext = playerVm::next,
                     lyricsScale = state.lyricsScale, chromeVisible = chromeVisible,
@@ -560,7 +562,7 @@ fun NowPlayingScreen(
                                 )
                                 else -> com.applemusicktv.ui.components.FontGatedLyrics(fontState, fontScale = state.lyricsScale) {
                                 if (panel == "lyrics") LyricsPanel(
-                                    lyrics = state.lyrics, progressState = smoothProgress, offsetMs = state.avLyricsMs,
+                                    lyrics = displayedLyrics, progressState = smoothProgress, offsetMs = state.avLyricsMs,
                                     onSeek = { playerVm.player.seekTo(it) }, playFocus = playFocus,
                                     fontScale = state.lyricsScale,
                                 )
@@ -1751,6 +1753,7 @@ internal fun LyricsPanel(
                     style = TextStyle(fontFamily = LocalTextStyle.current.fontFamily, fontSize = (32f * fontScale).sp, lineHeight = (44f * fontScale).sp, fontWeight = FontWeight.Bold, color = Color.White.copy(alpha = 0.40f)),
                     modifier = Modifier.fillMaxWidth().padding(end = 16.dp),
                 )
+                LyricAnnotation(line, fontScale)
             } else {
                 LyricLineRow(
                     line = line,
@@ -1889,6 +1892,7 @@ internal fun LyricLineRow(
                     Text(text = AnnotatedString(line.text), style = style)
                 }
 
+                LyricAnnotation(line, fontScale)
                 val bg = line.background
                 if (bg != null && bg.text.isNotEmpty()) {
                     Spacer(Modifier.height(2.dp))
@@ -2240,4 +2244,41 @@ private fun MarqueeText(
 private fun formatMs(ms: Long): String {
     val s = ms / 1000
     return "%d:%02d".format(s / 60, s % 60)
+}
+
+
+@Composable
+private fun LyricAnnotation(line: LyricLine, scale: Float) {
+    if (line.annotation.isNotEmpty()) Text(line.annotation, color = Color.White.copy(alpha = .76f),
+        fontSize = (19f * scale).sp, lineHeight = (26f * scale).sp, fontWeight = FontWeight.Medium)
+}
+
+@Composable
+private fun annotatedLyrics(vm: PlayerViewModel, id: String?, lines: List<LyricLine>,
+                            target: String, readings: Boolean): List<LyricLine> {
+    if (id == null || lines.isEmpty() || (target.isEmpty() && !readings)) return lines
+    return key(id, lines) {
+        val texts = remember { lines.map { it.text } }
+        val translated = key(target) {
+            produceState<List<String>>(emptyList()) {
+                if (target.isNotEmpty()) value = vm.translatedLyrics(id, lines, target)
+            }.value
+        }
+        val pronunciation = key(readings) {
+            produceState<List<String?>>(emptyList()) {
+                if (readings) value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
+                    com.applemusicktv.lyrics.spicy.romanization.RomanizationService
+                        .romanize(texts.map { listOf(it) }).map { it.firstOrNull() }
+                }
+            }.value
+        }
+        remember(translated, pronunciation) {
+            lines.mapIndexed { index, line ->
+                val extra = listOfNotNull(pronunciation.getOrNull(index), translated.getOrNull(index))
+                    .filter { it.isNotBlank() && !it.equals(line.text.trim(), ignoreCase = true) }
+                    .distinct().joinToString("\n")
+                if (extra.isEmpty()) line else line.copy(annotation = extra)
+            }
+        }
+    }
 }

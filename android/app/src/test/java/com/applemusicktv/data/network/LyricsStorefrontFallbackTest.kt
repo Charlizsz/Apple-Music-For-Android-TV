@@ -21,7 +21,7 @@ import org.robolectric.annotation.Config
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk=[28],application=Application::class)
 class LyricsStorefrontFallbackTest {
-    @Test fun blankRegionUsesChinaWithoutOverridingExplicitAccountRegion()=runBlocking {
+    @Test fun blankRegionUsesUSWithoutOverridingExplicitAccountRegion()=runBlocking {
         val urls=mutableListOf<String>()
         val client=OkHttpClient.Builder().addInterceptor { chain ->
             urls += chain.request().url.toString()
@@ -35,7 +35,7 @@ class LyricsStorefrontFallbackTest {
         val source=DirectLyricsSource(apple,prefs,client)
         assertEquals(1,source.getLyrics("123","").size)
         assertEquals(1,source.getLyrics("456","jp").size)
-        assertTrue(urls[0].contains("/catalog/cn/songs/123/"))
+        assertTrue(urls[0].contains("/catalog/us/songs/123/"))
         assertTrue(urls[1].contains("/catalog/jp/songs/456/"))
     }
 }

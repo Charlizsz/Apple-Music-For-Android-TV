@@ -3,12 +3,28 @@ package com.applemusicktv.ui.screens
 import com.applemusicktv.i18n.tr
 import com.applemusicktv.R
 
-import com.applemusicktv.ui.components.focusedArtworkBorder
+import com.applemusicktv.ui.components.ArtistPortraitCard
 import com.applemusicktv.ui.components.pageHorizontalInset
 import com.applemusicktv.ui.components.FadeThrough
 import com.applemusicktv.ui.components.TouchSurface as Surface
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.focusGroup
+import androidx.compose.foundation.gestures.BringIntoViewSpec
+import androidx.compose.foundation.gestures.LocalBringIntoViewSpec
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.focus.focusRequester
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.distinctUntilChanged
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.key.*
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import com.applemusicktv.ui.components.Glyph
+import com.applemusicktv.ui.components.MotionArtwork
+import com.applemusicktv.ui.viewmodel.ArtistDetailUiState
+import kotlinx.coroutines.launch
 import androidx.compose.foundation.layout.*
 import com.applemusicktv.ui.navigation.ReturnLazyColumn as LazyColumn
 import com.applemusicktv.ui.components.FirstTabReturnItem
@@ -16,7 +32,9 @@ import com.applemusicktv.ui.components.tabReturnItem
 import com.applemusicktv.ui.components.rememberTabAwareListState
 import com.applemusicktv.ui.navigation.ReturnLazyRow as LazyRow
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.CircularProgressIndicator
@@ -39,12 +57,13 @@ import com.applemusicktv.ui.components.AlbumCard
 import com.applemusicktv.ui.viewmodel.ArtistDetailViewModel
 import com.applemusicktv.ui.viewmodel.PlayerViewModel
 
-@OptIn(ExperimentalTvMaterial3Api::class)
+@OptIn(ExperimentalTvMaterial3Api::class, androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
 fun ArtistDetailScreen(
     playerVm: PlayerViewModel,
     onAlbumClick: (String) -> Unit,
     onArtistClick: (String) -> Unit,
+    onPlaylistClick: (String, String, String) -> Unit,
     modifier: Modifier = Modifier,
     onReturnToTab: (() -> Unit)? = null,
     tabBarFocused: Boolean = false,
@@ -55,7 +74,7 @@ fun ArtistDetailScreen(
     val playEntryFocus = com.applemusicktv.ui.navigation.rememberDetailPlayEntryFocus(
         ready = !state.isLoading && state.error == null && state.topSongs.isNotEmpty(),
         loading = state.isLoading,
-        beforeFocus = { listState.scrollToItem(if (state.bio != null) 3 else 2) },
+        beforeFocus = { listState.scrollToItem(0) },
     )
 
     FadeThrough(state, modifier = modifier.fillMaxSize(), contentKey = { when { it.isLoading -> "loading"; it.error != null -> "error"; else -> "content" } }) { state ->
@@ -72,109 +91,145 @@ fun ArtistDetailScreen(
             return@FadeThrough
         }
 
-        LazyColumn(
-            modifier = Modifier.fillMaxSize().background(com.applemusicktv.ui.theme.AppPalette.adaptive(Color(0xFFFFFFFF), Color(0xFF101012))),
-            state = listState,
-            contentPadding = PaddingValues(bottom = 60.dp),
-        ) {
-            val firstInteractive = FirstTabReturnItem(onReturnToTab)
-            // Hero header
-            item {
-                Box(Modifier.fillMaxWidth().height(300.dp)) {
-                    if (state.artworkUrl != null) {
-                        AsyncImage(
-                            model = state.artworkUrl?.replace("{w}", "1200")?.replace("{h}", "1200")?.replace("{f}", "jpg"),
-                            contentDescription = null,
-                            contentScale = ContentScale.Crop,
-                            modifier = Modifier.fillMaxSize(),
-                        )
-                    }
-                    Box(
-                        Modifier.fillMaxSize().background(
-                            Brush.verticalGradient(listOf(Color(0x33000000), com.applemusicktv.ui.theme.AppPalette.adaptive(Color(0xFFFFFFFF), Color(0xFF101012)))),
-                        ),
-                    )
-                    Column(Modifier.align(Alignment.BottomStart).padding(horizontal = pageHorizontalInset, vertical = 48.dp)) {
-                        Text(state.name, fontSize = 44.sp, fontWeight = FontWeight.Bold, color = com.applemusicktv.ui.theme.AppPalette.primary, maxLines = 2)
-                        if (state.genres.isNotEmpty())
-                            Text(state.genres.joinToString(" • "), fontSize = 13.sp, color = com.applemusicktv.ui.theme.AppPalette.adaptive(Color(0xFF6E6E73), Color(0xFFB1B1B8)))
-                    }
+        val english = com.applemusicktv.i18n.AppLanguage.code == "en"
+        val about = remember(state.bio) { state.bio?.let(::stripHtml)?.takeIf { it.isNotBlank() } }
+        val facts = state.origin != null || state.born != null || state.genres.isNotEmpty()
+        val scope = rememberCoroutineScope()
+        val heroFocus = remember { androidx.compose.ui.focus.FocusRequester() }
+        val firstSong = remember { androidx.compose.ui.focus.FocusRequester() }
+        var moving by remember { mutableStateOf(false) }
+        // TV Compose normally places a focused control near the top third. The hero
+        // owns the entire viewport, so keep its buttons anchored at the bottom.
+        var heroFocused by remember { mutableStateOf(false) }
+        val normalScroll = LocalBringIntoViewSpec.current
+        val artistScroll = remember(normalScroll) {
+            object : BringIntoViewSpec {
+                override fun calculateScrollDistance(offset: Float, size: Float, containerSize: Float): Float {
+                    if (moving || heroFocused) return 0f
+                    return normalScroll.calculateScrollDistance(offset, size, containerSize)
                 }
             }
-
-            if (state.bio != null) {
-                item {
-                    Text(
-                        state.bio!!,
-                        fontSize = 13.sp, color = com.applemusicktv.ui.theme.AppPalette.adaptive(Color(0xFF6E6E73), Color(0xFFB1B1B8)), lineHeight = 20.sp, maxLines = 3,
-                        modifier = Modifier.padding(horizontal = pageHorizontalInset, vertical = 12.dp),
-                    )
-                }
+        }
+        fun move(toSongs: Boolean) {
+            if (moving) return
+            moving = true
+            scope.launch {
+                try {
+                    listState.animateScrollToItem(if (toSongs) 1 else 0)
+                    withFrameNanos { }
+                    val target = if (toSongs) firstSong else heroFocus
+                    if (listState.layoutInfo.visibleItemsInfo.any { it.index == (if (toSongs) 2 else 0) })
+                        target.requestFocus()
+                    withFrameNanos { }
+                } finally { moving = false }
             }
-
-            // Top songs
-            if (state.topSongs.isNotEmpty()) {
-                item { SectionTitle(tr(R.string.msg_097)) }
-                tabReturnItem(firstInteractive.claim()) {
-                    Row(Modifier.padding(start = pageHorizontalInset, end = pageHorizontalInset, bottom = 8.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        PillButton(com.applemusicktv.ui.components.Glyph.PLAY, tr(R.string.msg_001), Color(0xFFFA233B), modifier = playEntryFocus) { playerVm.playAlbum(state.topSongs, 0) }
-                        PillButton(com.applemusicktv.ui.components.Glyph.SHUFFLE, tr(R.string.msg_098), com.applemusicktv.ui.theme.AppPalette.adaptive(Color(0xFFE8E8ED), Color(0xFF38383D))) { playerVm.playAlbum(state.topSongs, state.topSongs.indices.randomOrNull() ?: 0, shuffle = true) }
-                        PillButton(com.applemusicktv.ui.components.Glyph.RADIO, tr(R.string.msg_099), com.applemusicktv.ui.theme.AppPalette.adaptive(Color(0xFFE8E8ED), Color(0xFF38383D))) { val request = playerVm.reserveStationRequest("artist-station:${state.name}", tr(R.string.msg_033, state.name), state.artworkUrl?.replace("{w}", "600")?.replace("{h}", "600")?.replace("{f}", "jpg")); val job = vm.playStation { songs -> playerVm.playAlbumIfCurrent(request, songs) }; playerVm.watchStationRequest(request, job) }
-                    }
-                }
-                itemsIndexedTopSongs(state.topSongs, playerVm)
-            }
-
-            // Music Videos (Essentials) — 16:9 thumbnails, play via the MV path.
-            if (state.musicVideos.isNotEmpty()) {
-                item { SectionTitle(tr(R.string.msg_100)) }
-                tabReturnItem(firstInteractive.claim()) {
-                    LazyRow(contentPadding = PaddingValues(horizontal = pageHorizontalInset), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-                        itemsIndexed(state.musicVideos, key = { _, v -> v.id }) { i, v ->
-                            ArtistVideoCard(v) { playerVm.playAlbum(state.musicVideos, i) }
+        }
+        BoxWithConstraints(Modifier.fillMaxSize().background(Color(0xFF101012))) {
+            val height = maxHeight
+            val width = maxWidth
+            val dim = remember(listState) { derivedStateOf {
+                if (listState.firstVisibleItemIndex > 0) 1f
+                else (listState.firstVisibleItemScrollOffset / (listState.layoutInfo.viewportSize.height
+                    .coerceAtLeast(1) * .65f)).coerceIn(0f, 1f)
+            } }
+            val lowPower by remember(playerVm) { playerVm.state.map { it.lowPowerMode }.distinctUntilChanged() }
+                .collectAsState(initial = playerVm.state.value.lowPowerMode)
+            ArtistCanvas(state, width, height, dim, !lowPower)
+            CompositionLocalProvider(LocalBringIntoViewSpec provides artistScroll) {
+                LazyColumn(
+                    modifier = Modifier.fillMaxSize().onPreviewKeyEvent {
+                        moving && (it.key == Key.DirectionDown || it.key == Key.DirectionUp)
+                    },
+                    state = listState,
+                    contentPadding = PaddingValues(bottom = 80.dp),
+                ) {
+                    val firstInteractive = FirstTabReturnItem(onReturnToTab)
+                    val hasSongs = state.topSongs.isNotEmpty()
+                    tabReturnItem(if (hasSongs) firstInteractive.claim() else null) {
+                        Box(Modifier.fillMaxWidth().height(height), contentAlignment = Alignment.BottomCenter) {
+                            Column(Modifier.padding(bottom = (height * .085f).coerceAtLeast(16.dp)),
+                                horizontalAlignment = Alignment.CenterHorizontally) {
+                                ArtistWordmark(state, width, height)
+                                if (hasSongs) {
+                                    Spacer(Modifier.height(14.dp))
+                                    Row(Modifier.onFocusChanged { heroFocused = it.hasFocus }.onPreviewKeyEvent {
+                                        if (it.key != Key.DirectionDown) false else {
+                                            if (it.type == KeyEventType.KeyDown) move(true)
+                                            true
+                                        }
+                                    }.focusGroup(), verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(20.dp)) {
+                                        ArtistControl(Glyph.SHUFFLE, tr(R.string.msg_098)) {
+                                            playerVm.playAlbum(state.topSongs, state.topSongs.indices.random(), shuffle = true)
+                                        }
+                                        ArtistControl(Glyph.PLAY, tr(R.string.msg_001),
+                                            playEntryFocus.focusRequester(heroFocus)) { playerVm.playAlbum(state.topSongs, 0) }
+                                        ArtistControl(Glyph.RADIO, tr(R.string.msg_099)) {
+                                            val request = playerVm.reserveStationRequest("artist-station:${state.name}",
+                                                tr(R.string.msg_033, state.name), state.artworkUrl?.replace("{w}", "600")
+                                                    ?.replace("{h}", "600")?.replace("{f}", "jpg"))
+                                            val job = vm.playStation { songs -> playerVm.playAlbumIfCurrent(request, songs) }
+                                            playerVm.watchStationRequest(request, job)
+                                        }
+                                    }
+                                }
+                            }
                         }
                     }
-                }
-            }
-
-            state.latestRelease?.let { latest ->
-                item { SectionTitle(tr(R.string.msg_101)) }
-                tabReturnItem(firstInteractive.claim()) {
-                    Box(Modifier.padding(horizontal = pageHorizontalInset, vertical = 8.dp)) {
-                        AlbumCard(album = latest, size = 180, onClick = { onAlbumClick(latest.id) })
+                    if (hasSongs) {
+                        item {
+                            Spacer(Modifier.height(68.dp))
+                            SectionTitle(tr(R.string.msg_097))
+                        }
+                        item {
+                            ArtistTopSongs(state.topSongs, playerVm, Modifier.focusRequester(firstSong)) {
+                                move(false)
+                            }
+                        }
                     }
-                }
-            }
+                    state.latestRelease?.let { latest ->
+                        item { SectionTitle(tr(R.string.msg_101)) }
+                        tabReturnItem(firstInteractive.claim()) {
+                            Box(Modifier.padding(horizontal = pageHorizontalInset, vertical = 8.dp)) {
+                                AlbumCard(onDarkArtwork = true, album = latest, size = 180, onClick = { onAlbumClick(latest.id) })
+                            }
+                        }
+                    }
 
-            if (state.albums.isNotEmpty()) {
-                item { SectionTitle(tr(R.string.msg_070)) }
-                tabReturnItem(firstInteractive.claim()) { AlbumRow(state.albums, onAlbumClick) }
-            }
-            if (state.featuredAlbums.isNotEmpty()) {
-                item { SectionTitle(tr(R.string.msg_102)) }
-                tabReturnItem(firstInteractive.claim()) { AlbumRow(state.featuredAlbums, onAlbumClick) }
-            }
+                    if (state.albums.isNotEmpty()) {
+                        item { SectionTitle(tr(R.string.msg_070)) }
+                        tabReturnItem(firstInteractive.claim()) { AlbumRow(state.albums, onAlbumClick) }
+                    }
+                    if (state.featuredAlbums.isNotEmpty()) {
+                        item { SectionTitle(tr(R.string.msg_102)) }
+                        tabReturnItem(firstInteractive.claim()) { AlbumRow(state.featuredAlbums, onAlbumClick) }
+                    }
 
-            if (state.similarArtists.isNotEmpty()) {
-                item { SectionTitle(tr(R.string.msg_103)) }
-                tabReturnItem(firstInteractive.claim()) {
-                    LazyRow(contentPadding = PaddingValues(horizontal = pageHorizontalInset), horizontalArrangement = Arrangement.spacedBy(20.dp)) {
-                        items(state.similarArtists, key = { it.id }) { a ->
-                            Surface(
-                                onClick = { onArtistClick(a.id) },
-                                shape = ClickableSurfaceDefaults.shape(CircleShape),
-                                colors = ClickableSurfaceDefaults.colors(containerColor = Color.Transparent, focusedContainerColor = com.applemusicktv.ui.theme.AppPalette.adaptive(Color(0xFFF5F5F7), Color(0xFF222225))),
-                                scale = ClickableSurfaceDefaults.scale(focusedScale = 1.06f),
-                            ) {
-                                Column(Modifier.width(120.dp).padding(8.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                                    Box(Modifier.size(100.dp).focusedArtworkBorder(CircleShape).clip(CircleShape).background(com.applemusicktv.ui.theme.AppPalette.adaptive(Color(0xFFE8E8ED), Color(0xFF38383D)))) {
-                                        if (a.artworkUrl != null) AsyncImage(
-                                            model = a.artworkUrl.replace("{w}", "200").replace("{h}", "200").replace("{f}", "jpg"),
-                                            contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize(),
-                                        )
-                                    }
-                                    Spacer(Modifier.height(8.dp))
-                                    Text(a.name, fontSize = 12.sp, color = com.applemusicktv.ui.theme.AppPalette.primary, maxLines = 1)
+                    if (state.playlists.isNotEmpty()) {
+                        item { SectionTitle(if (english) "Playlists" else "歌单") }
+                        tabReturnItem(firstInteractive.claim()) {
+                            LazyRow(contentPadding = PaddingValues(horizontal = pageHorizontalInset, vertical = 10.dp),
+                                horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+                                items(state.playlists, key = { it.id }) { pl ->
+                                    AlbumCard(album = pl, size = 156, onDarkArtwork = true,
+                                        onClick = { onPlaylistClick(pl.id, pl.title, pl.artworkUrl(500).orEmpty()) })
+                                }
+                            }
+                        }
+                    }
+                    if (about != null || facts) {
+                        val title = if (english) "About ${state.name}" else "关于 ${state.name}"
+                        item { SectionTitle(title) }
+                        tabReturnItem(firstInteractive.claim()) {
+                            ArtistAbout(state, title, about, facts, english)
+                        }
+                    }
+                    if (state.similarArtists.isNotEmpty()) {
+                        item { SectionTitle(tr(R.string.msg_103)) }
+                        tabReturnItem(firstInteractive.claim()) {
+                            LazyRow(contentPadding = PaddingValues(horizontal = pageHorizontalInset), horizontalArrangement = Arrangement.spacedBy(20.dp)) {
+                                items(state.similarArtists, key = { it.id }) { a ->
+                                    ArtistPortraitCard(a.name, a.artworkUrl, 120.dp, 100.dp, onDarkArtwork = true) { onArtistClick(a.id) }
                                 }
                             }
                         }
@@ -187,35 +242,61 @@ fun ArtistDetailScreen(
 
 @Composable
 private fun SectionTitle(title: String) {
-    Text(title, fontSize = 22.sp, fontWeight = FontWeight.Bold, color = com.applemusicktv.ui.theme.AppPalette.primary,
+    Text(title, fontSize = 22.sp, fontWeight = FontWeight.Bold, color = Color(0xFFF5F5F7),
         modifier = Modifier.padding(start = pageHorizontalInset, end = pageHorizontalInset, top = 24.dp, bottom = 12.dp))
 }
 
-/** 16:9 music-video thumbnail with title/artist below — matches the video shelves elsewhere. */
+@Composable
+private fun ArtistCanvas(state: ArtistDetailUiState, width: androidx.compose.ui.unit.Dp,
+                         height: androidx.compose.ui.unit.Dp, dim: State<Float>, animate: Boolean) {
+    val images = remember(state) { listOfNotNull(state.heroUrl, state.heroPosterUrl,
+        state.artworkUrl?.replace("{w}", "1400")?.replace("{h}", "1400")?.replace("{f}", "jpg")).distinct() }
+    var photo by remember(images) { mutableIntStateOf(0) }
+    Box(Modifier.fillMaxSize().clip(androidx.compose.ui.graphics.RectangleShape)) {
+        images.getOrNull(photo)?.let { url ->
+            AsyncImage(model = url, contentDescription = null, contentScale = ContentScale.Crop,
+                alignment = Alignment.TopCenter, modifier = Modifier.fillMaxSize(), onError = { photo++ })
+        }
+        if (animate) state.heroVideoUrl?.let { url ->
+            val w = maxOf(width, height * (16f / 9f))
+            MotionArtwork(url, play = true, startDelayMs = 120L, maxVideoSize = 1920, artistBackground = true,
+                modifier = Modifier.align(Alignment.Center).requiredSize(w, w * (9f / 16f)))
+        }
+        Box(Modifier.fillMaxSize().background(Brush.verticalGradient(
+            0f to Color(0x66000000), .24f to Color.Transparent, .38f to Color.Transparent,
+            .60f to Color(0x55000000), .75f to Color(0x70000000), 1f to Color(0xE6000000))))
+        Box(Modifier.fillMaxSize().graphicsLayer { alpha = dim.value }.background(Color(0xB8000000)))
+    }
+}
+
+@Composable
+private fun ArtistWordmark(state: ArtistDetailUiState, width: androidx.compose.ui.unit.Dp,
+                           height: androidx.compose.ui.unit.Dp) {
+    var failed by remember(state.logoUrl) { mutableStateOf(false) }
+    if (state.logoUrl != null && !failed) {
+        AsyncImage(model = state.logoUrl, contentDescription = state.name, contentScale = ContentScale.Fit,
+            modifier = Modifier.size(minOf(390.dp, width * .70f), minOf(106.dp, height * .20f)),
+            onError = { failed = true },
+            onSuccess = { if (com.applemusicktv.BuildConfig.DEBUG) android.util.Log.i("ArtistPage", "Wordmark ready") })
+    } else Text(state.name, fontSize = 44.sp, lineHeight = 49.sp, fontWeight = FontWeight.Bold,
+        textAlign = androidx.compose.ui.text.style.TextAlign.Center, color = Color.White, maxLines = 2,
+        modifier = Modifier.padding(horizontal = pageHorizontalInset))
+}
+
 @OptIn(ExperimentalTvMaterial3Api::class)
 @Composable
-private fun ArtistVideoCard(video: Song, onPlay: () -> Unit) {
-    Surface(
-        onClick = onPlay,
-        shape = ClickableSurfaceDefaults.shape(RoundedCornerShape(8.dp)),
-        colors = ClickableSurfaceDefaults.colors(containerColor = Color.Transparent, focusedContainerColor = Color.Transparent),
-        scale = ClickableSurfaceDefaults.scale(focusedScale = 1.05f),
-        modifier = Modifier.width(300.dp),
-    ) {
-        Column {
-            Box(
-                Modifier.fillMaxWidth().aspectRatio(16f / 9f)
-                    .focusedArtworkBorder(RoundedCornerShape(8.dp)).clip(RoundedCornerShape(8.dp)).background(com.applemusicktv.ui.theme.AppPalette.adaptive(Color(0xFFE8E8ED), Color(0xFF38383D)))
-            ) {
-                if (video.artworkUrl != null) AsyncImage(
-                    model = video.artworkUrl(600), contentDescription = null,
-                    contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize(),
-                )
-            }
-            Text(video.title, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = com.applemusicktv.ui.theme.AppPalette.primary,
-                maxLines = 1, modifier = Modifier.padding(top = 8.dp))
-            Text(video.artistName, fontSize = 12.sp, color = com.applemusicktv.ui.theme.AppPalette.adaptive(Color(0xFF6E6E73), Color(0xFFB1B1B8)), maxLines = 1,
-                modifier = Modifier.padding(top = 2.dp, bottom = 4.dp))
+private fun ArtistControl(glyph: Glyph, label: String, modifier: Modifier = Modifier, action: () -> Unit) {
+    val play = glyph == Glyph.PLAY
+    var focused by remember { mutableStateOf(false) }
+    Surface(onClick = action, modifier = modifier.size(if (play) 72.dp else 52.dp)
+        .onFocusChanged { focused = it.isFocused }.semantics { contentDescription = label },
+        shape = ClickableSurfaceDefaults.shape(CircleShape),
+        colors = ClickableSurfaceDefaults.colors(containerColor = if (play) Color(0xFFFA233B) else Color(0x55FFFFFF),
+            focusedContainerColor = if (play) Color(0xFFFF364E) else Color(0x77FFFFFF)),
+        scale = ClickableSurfaceDefaults.scale(focusedScale = 1.09f)) {
+        Box(Modifier.fillMaxSize().then(if (focused) Modifier.border(2.dp, Color.White, CircleShape) else Modifier),
+            contentAlignment = Alignment.Center) {
+            com.applemusicktv.ui.components.Icon(glyph, if (play) 26.dp else 19.dp, Color.White)
         }
     }
 }
@@ -225,37 +306,80 @@ private fun ArtistVideoCard(video: Song, onPlay: () -> Unit) {
 private fun AlbumRow(albums: List<Album>, onAlbumClick: (String) -> Unit) {
     LazyRow(contentPadding = PaddingValues(horizontal = pageHorizontalInset), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
         items(albums, key = { it.id }) { album ->
-            AlbumCard(album = album, size = 150, onClick = { onAlbumClick(album.id) })
+            AlbumCard(onDarkArtwork = true, album = album, size = 150, onClick = { onAlbumClick(album.id) })
         }
     }
 }
 
-@OptIn(ExperimentalTvMaterial3Api::class)
-private fun androidx.compose.foundation.lazy.LazyListScope.itemsIndexedTopSongs(
+@OptIn(ExperimentalTvMaterial3Api::class, androidx.compose.foundation.ExperimentalFoundationApi::class)
+@Composable
+private fun ArtistTopSongs(
     songs: List<Song>,
     playerVm: PlayerViewModel,
+    firstModifier: Modifier,
+    returnToHero: () -> Unit,
 ) {
-    val returnKeys=com.applemusicktv.ui.navigation.occurrenceKeys(songs.map { it.id })
-    items(songs.size, key = { returnKeys[it] }) { idx ->
-        val song = songs[idx]
-        Surface(
-            onClick = { playerVm.playAlbum(songs, idx) },
-            onLongClick = { playerVm.addToQueue(song) },
-            modifier = Modifier.fillMaxWidth().padding(horizontal = pageHorizontalInset, vertical = 1.dp),
-            shape = ClickableSurfaceDefaults.shape(RoundedCornerShape(8.dp)),
-            colors = ClickableSurfaceDefaults.colors(containerColor = Color.Transparent, focusedContainerColor = com.applemusicktv.ui.theme.AppPalette.adaptive(Color(0xFFF5F5F7), Color(0xFF222225))),
-            scale = ClickableSurfaceDefaults.scale(focusedScale = 1.0f),
-        ) {
-            Row(Modifier.padding(horizontal = 12.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-                Text("${idx + 1}", fontSize = 13.sp, color = com.applemusicktv.ui.theme.AppPalette.adaptive(Color(0xFF6E6E73), Color(0xFFB1B1B8)), modifier = Modifier.width(28.dp))
-                Box(Modifier.size(44.dp).clip(RoundedCornerShape(6.dp)).background(com.applemusicktv.ui.theme.AppPalette.adaptive(Color(0xFFE8E8ED), Color(0xFF38383D)))) {
-                    if (song.artworkUrl != null) AsyncImage(model = song.artworkUrl(88), contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+    val visible = remember(songs) { songs.take(9) }
+    val inset = pageHorizontalInset
+    val gap = 18.dp
+    val margin = with(androidx.compose.ui.platform.LocalDensity.current) { inset.toPx() }
+    // Do not shift the middle column while it is already fully readable.
+    val edges = remember(margin) {
+        object : BringIntoViewSpec {
+            override fun calculateScrollDistance(offset: Float, size: Float, containerSize: Float): Float {
+                val right = offset + size - containerSize + margin
+                return when {
+                    offset < margin - 1f -> offset - margin
+                    right > 1f -> right
+                    else -> 0f
                 }
-                Column(Modifier.weight(1f)) {
-                    Text(song.title, fontSize = 14.sp, color = com.applemusicktv.ui.theme.AppPalette.primary, maxLines = 1, fontWeight = FontWeight.Medium)
-                    Text(song.albumName, fontSize = 11.sp, color = com.applemusicktv.ui.theme.AppPalette.adaptive(Color(0xFF6E6E73), Color(0xFFB1B1B8)), maxLines = 1)
+            }
+        }
+    }
+    BoxWithConstraints(Modifier.fillMaxWidth()) {
+        // Two full columns and one third of the next at TV widths.
+        val columnWidth = ((maxWidth - inset - gap * 2) * (3f / 7f))
+            .coerceAtLeast(216.dp).coerceAtMost((maxWidth - inset * 2).coerceAtLeast(1.dp))
+        CompositionLocalProvider(LocalBringIntoViewSpec provides edges) {
+            Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = inset),
+                horizontalArrangement = Arrangement.spacedBy(gap)) {
+                repeat((visible.size + 2) / 3) { column ->
+                    Column(Modifier.width(columnWidth), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                        repeat(minOf(3, visible.size - column * 3)) { row ->
+                            val index = column * 3 + row
+                            val song = visible[index]
+                            val focus = (if (index == 0) firstModifier else Modifier).onPreviewKeyEvent {
+                                if (row != 0 || it.key != Key.DirectionUp) false else {
+                                    if (it.type == KeyEventType.KeyDown) returnToHero()
+                                    true
+                                }
+                            }
+                            Surface(
+                                onClick = { playerVm.playAlbum(visible, index) },
+                                onLongClick = { playerVm.addToQueue(song) },
+                                modifier = focus.fillMaxWidth(),
+                                shape = ClickableSurfaceDefaults.shape(RoundedCornerShape(9.dp)),
+                                colors = ClickableSurfaceDefaults.colors(containerColor = Color.Transparent,
+                                    focusedContainerColor = Color(0x40FFFFFF)),
+                                scale = ClickableSurfaceDefaults.scale(focusedScale = 1f),
+                            ) {
+                                Row(Modifier.fillMaxWidth().padding(8.dp), verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                                    Box(Modifier.size(46.dp).clip(RoundedCornerShape(6.dp)).background(Color(0xFF38383D))) {
+                                        if (song.artworkUrl != null) AsyncImage(model = song.artworkUrl(120),
+                                            contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+                                    }
+                                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                        Text(song.title, fontSize = 14.sp, color = Color.White, maxLines = 1,
+                                            fontWeight = FontWeight.Medium, overflow = TextOverflow.Ellipsis)
+                                        Text(song.albumName, fontSize = 12.sp, color = Color(0xFFD0D0D5),
+                                            maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    }
+                                }
+                            }
+                        }
+                    }
                 }
-                Text(song.durationFormatted, fontSize = 11.sp, color = com.applemusicktv.ui.theme.AppPalette.adaptive(Color(0xFF8E8E93), Color(0xFFA3A3AA)))
             }
         }
     }

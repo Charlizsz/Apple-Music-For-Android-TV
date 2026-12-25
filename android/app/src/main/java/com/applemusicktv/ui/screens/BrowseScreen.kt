@@ -161,7 +161,7 @@ class BrowseViewModel @Inject constructor(
         val account = if (mut.isBlank()) "guest" else MessageDigest.getInstance("SHA-256")
             .digest(mut.toByteArray(Charsets.UTF_8))
             .joinToString("") { byte -> "%02x".format(byte.toInt() and 0xff) }
-        return "shelves_audio_v75_$account"
+        return "shelves_audio_v9_region_$account"
     }
 }
 

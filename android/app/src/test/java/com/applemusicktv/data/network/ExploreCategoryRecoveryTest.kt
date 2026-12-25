@@ -24,12 +24,13 @@ class ExploreCategoryRecoveryTest {
     private fun fixture(name:String)=javaClass.getResource("/v9/$name.json")!!.readText()
     private var editorialWorks=false
     private var chartsFail=false
-    private fun source():DirectMusicDataSource {
+    private suspend fun source():DirectMusicDataSource {
         val client=OkHttpClient.Builder().addInterceptor {chain->
-            val request=chain.request();calls+=request
+            val request=chain.request();if(request.url.encodedPath!="/v1/me/storefront") calls+=request
             val path=request.url.encodedPath
             var status=200
             val body=when {
+                path=="/v1/me/storefront" -> """{"data":[{"id":"cn","type":"storefronts"}]}"""
                 path.endsWith("/rooms/6503108310") -> if(editorialWorks)
                     """{"data":[{"id":"6503108310","type":"rooms","attributes":{"name":"Local charts"},"relationships":{"contents":{"data":[{"id":"pl.local","type":"playlists","attributes":{"name":"本区","artwork":{"url":"https://example.com/{w}.jpg"}}}]}}}]}"""
                     else fixture("api-cn-rooms-6503108310")
@@ -51,7 +52,7 @@ class ExploreCategoryRecoveryTest {
         val api=Retrofit.Builder().baseUrl("https://amp-api-edge.music.apple.com/").client(client)
             .addConverterFactory(MoshiConverterFactory.create(com.applemusicktv.data.di.NetworkModule.provideMoshi()))
             .build().create(DirectAppleApi::class.java)
-        return DirectMusicDataSource(api)
+        return DirectMusicDataSource(api).also { it.detectStorefront() }
     }
     @Test fun realChinaEmptyEditorialRoomRecoversPlayableSongAlbumAndPlaylistCharts()=runBlocking {
         val page=source().getRoom("6503108310")

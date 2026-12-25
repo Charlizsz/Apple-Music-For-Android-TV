@@ -1,15 +1,19 @@
 # Apple Music For Android TV
 
-当前源码版本 / Current source version: **V84 Release (versionCode 112)**.
+当前源码版本 / Current source version: **AMATV 3.0-V85-RC1 (versionCode 121)**.
 
 **将喜欢的旋律带入客厅。**  
 **Bring your favourite music to the big screen.**
 
-[中文](#中文) · [English](#english) · [官网 / Website](https://applemusictv.pages.dev/) · [上游项目 / Upstream](https://github.com/JObersi10/apple-music-tv)
+[中文](#中文) · [English](#english) · [原项目网站 / Original website](https://applemusictv.pages.dev/) · [上游项目 / Upstream](https://github.com/JObersi10/apple-music-tv)
 
 ![Apple Music TV 在客厅大屏上的聆听体验 / Apple Music TV on a living-room screen](images/project/cover.avif)
 
 ## 中文
+
+本分支基于 [lavande16 的 V84](https://github.com/lavande16/Apple-Music-For-Android-TV)，移植了 [Apple Music TV v2.0](https://github.com/JObersi10/apple-music-tv/tree/v2.0) 的部分功能。详见[版本说明](RELEASE_NOTES.md)。
+
+安装标识为 `com.applemusic.lavande.amatvtest`，可与 V84 共存。升级 Test 10 时请使用同一签名的 APK 并直接覆盖安装，卸载会移除本地数据。
 
 **好音乐，无边界。** 无需 Apple TV，让喜欢的旋律在家里的 Android 大屏上响起。
 
@@ -27,20 +31,20 @@ Apple Music For Android TV 是一款面向 Android 电视与大屏设备的非�
 
 ### 开始使用
 
-1. 从 [GitHub Releases](https://github.com/lavande16/Apple-Music-For-Android-TV/releases/latest) 或 [官网](https://applemusictv.pages.dev/) 下载 APK，安装到 Android 6.0 或以上的设备。
+1. 使用下方构建步骤生成 APK，在 Android 6.0 或以上设备安装。
 2. 将手机和电视接入同一 Wi-Fi，按照应用连接页的指引填写自己的 Apple Music 用户令牌。**请像密码一样保护令牌，不要分享或提交到仓库。**
 3. 完整聆听需要有效的 Apple Music 订阅；未订阅时仅支持片段试听。
 
 ### 从源码构建
 
-准备 JDK 17、Android SDK 35 和 Android Studio，然后执行：
+准备 JDK 21、Android SDK 35 和 Android Studio，然后执行：
 
 ```sh
 cd android
-./gradlew assembleDebug
+./gradlew :app:assembleRelease
 ```
 
-输出位于 `android/app/build/outputs/apk/debug/`。源码中的 Release 构建配置使用本机 debug 签名配置以兼容原开发环境；其他开发者的本机密钥与官网 APK 的签名不同，通常不能覆盖安装。请自行配置适合自己发布用途的签名。开发与第三方依赖说明见 [CONTRIBUTING.md](CONTRIBUTING.md)、[第三方声明](THIRD_PARTY_NOTICES.md) 和 [Kawarp 声明](THIRD_PARTY_KAWARP.md)。
+输出位于 `android/app/build/outputs/apk/release/`。源码中的 Release 构建配置使用本机 debug 签名配置以兼容原开发环境；其他开发者的本机密钥与官网 APK 的签名不同，通常不能覆盖安装。请自行配置适合自己发布用途的签名。开发与第三方依赖说明见 [CONTRIBUTING.md](CONTRIBUTING.md)、[第三方声明](THIRD_PARTY_NOTICES.md) 和 [Kawarp 声明](THIRD_PARTY_KAWARP.md)。
 
 ## English
 
@@ -60,20 +64,20 @@ Apple Music For Android TV is an unofficial music app for Android TVs and large-
 
 ### Get started
 
-1. Download the APK from [GitHub Releases](https://github.com/lavande16/Apple-Music-For-Android-TV/releases/latest) or the [website](https://applemusictv.pages.dev/) and install it on a device running Android 6.0 or later.
+1. Build the APK below and install it on Android 6.0 or later.
 2. Connect your phone and TV to the same Wi-Fi network, then follow the app's connection instructions to enter your own Apple Music user token. **Treat this token like a password; never share it or commit it to a repository.**
 3. Full playback requires an active Apple Music subscription. Without one, only previews are available.
 
 ### Build from source
 
-Install JDK 17, Android SDK 35 and Android Studio, then run:
+Install JDK 21, Android SDK 35 and Android Studio, then run:
 
 ```sh
 cd android
-./gradlew assembleDebug
+./gradlew :app:assembleRelease
 ```
 
-The APK is written to `android/app/build/outputs/apk/debug/`. The archived Release configuration uses the local debug signing configuration to match the original development environment. Your local key will differ from the website APK's signing key, so an in-place upgrade will generally not work. Configure your own signing for releases. See [CONTRIBUTING.md](CONTRIBUTING.md), [third-party notices](THIRD_PARTY_NOTICES.md), and [Kawarp attribution](THIRD_PARTY_KAWARP.md).
+The APK is written to `android/app/build/outputs/apk/release/`. The archived Release configuration uses the local debug signing configuration to match the original development environment. Your local key will differ from the website APK's signing key, so an in-place upgrade will generally not work. Configure your own signing for releases. See [CONTRIBUTING.md](CONTRIBUTING.md), [third-party notices](THIRD_PARTY_NOTICES.md), and [Kawarp attribution](THIRD_PARTY_KAWARP.md).
 
 ## 致谢与许可 / Credits and license
 

@@ -47,6 +47,8 @@ data class AlbumDto(
     val wideArtworkUrl: String?      = null,
     val dateAdded: String? = null,
     val additionOrder: Int? = null,
+    val songAlbum: String = "",
+    val songDuration: Long = 0L,
 )
 
 @JsonClass(generateAdapter = true)
@@ -78,6 +80,14 @@ data class ArtistFullDto(
     val albums:         List<AlbumDto>        = emptyList(),
     val featuredAlbums: List<AlbumDto>        = emptyList(),
     val similarArtists: List<SimilarArtistDto> = emptyList(),
+    val heroUrl: String? = null,
+    val heroVideoUrl: String? = null,
+    val heroPosterUrl: String? = null,
+    val logoUrl: String? = null,
+    val playlists: List<AlbumDto> = emptyList(),
+    val artistBio: String? = null,
+    val origin: String? = null,
+    val bornOrFormed: String? = null,
 )
 
 @JsonClass(generateAdapter = true)
@@ -168,6 +178,8 @@ data class LyricLine(
     val text:       String,
     val words:      List<LyricWord> = emptyList(),
     val background: LyricBackground? = null,
+    @Transient val annotation: String = "",
+    val appleChinese: String? = null,
 )
 
 @JsonClass(generateAdapter = true)
@@ -219,7 +231,23 @@ data class AuthStatus(
     val hasBearer:  Boolean,
 )
 
+@JsonClass(generateAdapter = true)
+data class TranslateRequest(val lines: List<String>, val to: String)
+
+@JsonClass(generateAdapter = true)
+data class TranslateResponse(val lines: List<String> = emptyList(), val to: String? = null, val source: String? = null)
+
 interface ProxyApi {
+    @POST("api/translate")
+    suspend fun translate(@Body body: TranslateRequest): TranslateResponse
+
+    /** Apple-native (proxy) per-line lyric translation; falls back to machine translate server-side. */
+    @GET("api/lyrics/{songId}/translation")
+    suspend fun getLyricTranslation(
+        @Path("songId") songId: String,
+        @Query("to") to: String,
+    ): TranslateResponse
+
     // ── Catalog ───────────────────────────────────────────────────────────
     @GET("api/search")
     suspend fun search(

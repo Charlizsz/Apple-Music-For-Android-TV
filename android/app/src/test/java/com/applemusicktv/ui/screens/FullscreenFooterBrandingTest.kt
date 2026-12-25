@@ -52,12 +52,12 @@ class FullscreenFooterBrandingTest {
         val crop=Bitmap.createBitmap(b,0,0,w,h);File(output,"$name.png").outputStream().use {crop.compress(Bitmap.CompressFormat.PNG,100,it)}
     }
     @Test fun launcherIdentityUsesNewNamePackageVersionAndExactSizedTransparentIcon() {
-        assertEquals("com.applemusic.lavande",BuildConfig.APPLICATION_ID)
+        assertEquals("com.applemusic.lavande.amatvtest",BuildConfig.APPLICATION_ID)
         val packageInfo = compose.activity.packageManager.getPackageInfo(BuildConfig.APPLICATION_ID, 0)
         assertEquals(BuildConfig.VERSION_NAME, packageInfo.versionName)
         assertEquals(BuildConfig.VERSION_CODE, packageInfo.versionCode)
         val ctx=compose.activity;val app=ctx.packageManager.getApplicationInfo(BuildConfig.APPLICATION_ID,0)
-        assertEquals("Apple Music TV",ctx.packageManager.getApplicationLabel(app).toString())
+        assertEquals("AMATV Test",ctx.packageManager.getApplicationLabel(app).toString())
         val activity=ctx.packageManager.getActivityInfo(ComponentName(ctx,MainActivity::class.java),0)
         assertTrue(activity.exported)
         val icon=BitmapFactory.decodeResource(ctx.resources,R.mipmap.ic_launcher,BitmapFactory.Options().apply {inScaled=false})

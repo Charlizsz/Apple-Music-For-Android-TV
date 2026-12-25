@@ -17,7 +17,7 @@ import javax.inject.Singleton
 @Singleton
 class DirectMusicDataSource @Inject constructor(private val api: DirectAppleApi) {
 
-    var storefront: String = "cn"
+    @Volatile var storefront: String = "us"
         private set
 
     // ── Library writes (standalone path) ────────────────────────────────
@@ -34,11 +34,17 @@ class DirectMusicDataSource @Inject constructor(private val api: DirectAppleApi)
         if (!res.isSuccessful) error("HTTP ${res.code()}")
     }
 
-    suspend fun detectStorefront() {
-        runCatching {
-            val sf = api.storefront().data.firstOrNull()?.id
-            if (!sf.isNullOrEmpty()) storefront = sf
-        }
+    internal fun resetStorefront() { storefront = "us" }
+
+    suspend fun detectStorefront(): Boolean {
+        val sf = try {
+            api.storefront().data.firstOrNull()?.id?.lowercase()
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (_: Exception) { null }
+        if (sf == null || !sf.matches(Regex("[a-z]{2}"))) return false
+        storefront = sf
+        return true
     }
 
     suspend fun search(term: String, limit: Int = 20): Result<SearchResponse> = runCatching {
@@ -680,6 +686,7 @@ class DirectMusicDataSource @Inject constructor(private val api: DirectAppleApi)
                 val a = n["attributes"] as? Map<*, *> ?: return@mapNotNull null
                 AlbumDto(
                     id = n["id"] as? String ?: return@mapNotNull null,
+                    type = n["type"] as? String ?: "albums",
                     title = a["name"] as? String ?: "",
                     artistName = a["artistName"] as? String ?: "",
                     artworkUrl = artwork(a),
@@ -718,7 +725,12 @@ class DirectMusicDataSource @Inject constructor(private val api: DirectAppleApi)
                 )
             } ?: emptyList()
 
+        val backdrop = artistBackdrop(attrs)
         ArtistFullDto(
+            heroUrl = backdrop.photo,
+            heroVideoUrl = backdrop.video,
+            heroPosterUrl = backdrop.poster,
+            logoUrl = backdrop.logo,
             id = item["id"] as? String ?: catId,
             name = attrs["name"] as? String ?: "",
             artworkUrl = artwork(attrs),
@@ -730,6 +742,10 @@ class DirectMusicDataSource @Inject constructor(private val api: DirectAppleApi)
             latestRelease = albums("latest-release").firstOrNull(),
             albums = fullAlbums,
             featuredAlbums = albums("featured-albums"),
+            playlists = albums("playlists").distinctBy { it.id },
+            artistBio = attrs["artistBio"] as? String,
+            origin = attrs["origin"] as? String,
+            bornOrFormed = attrs["bornOrFormed"] as? String,
             similarArtists = similar,
         )
     }

@@ -5,6 +5,12 @@ import com.applemusicktv.R
 /** Canonical bilingual templates for generated status/error retranslation; never translate user content. */
 internal object MessageCatalog {
     val messages: Map<Int, Pair<String, String>> = linkedMapOf(
+        R.string.lyric_translation to ("歌词翻译" to "Lyrics translation"),
+        R.string.lyric_privacy to ("开启后会将歌词发送到已配置的代理或 Google 翻译。" to "Sends lyric text to the configured proxy or Google."),
+        R.string.lyric_reading to ("罗马音与日语注音" to "Pronunciation"),
+        R.string.lyric_local to ("在本机生成读音，含日语汉字读音。" to "Local romaji, including Japanese kanji readings, and other scripts."),
+        R.string.lyric_off to ("关闭" to "Off"),
+        R.string.lyric_unavailable to ("暂时无法翻译歌词" to "Translation unavailable"),
         R.string.phone_setup_starting to ("正在启动手机配置服务…" to "Starting phone setup…"),
         R.string.phone_network_waiting to ("正在获取局域网地址…" to "Getting a local network address…"),
         R.string.phone_setup_unavailable to ("手机配置服务未启动，请检查设置或重启应用" to "Phone setup is unavailable. Check settings or restart the app."),
@@ -36,6 +42,7 @@ internal object MessageCatalog {
         R.string.msg_024 to ("Apple Music 服务授权暂时不可用，请稍后重试" to "Apple Music service authorization is temporarily unavailable. Try again later."),
         R.string.msg_025 to ("与服务器的连接已断开" to "Disconnected from the server"),
         R.string.msg_026 to ("服务器已恢复连接" to "Server connection restored"),
+        R.string.restricted_song to ("《%1\$s》受 Apple Music 露骨内容限制，已保留原版，未切换" to "Apple Music restricts explicit content for “%1\$s”. The selected version was kept."),
         R.string.msg_027 to ("《%1\$s》无法获取播放资源，请稍后重试" to "Could not load playback resources for “%1\$s”. Try again later."),
         R.string.msg_028 to ("已将《%1\$s》添加到资料库" to "Added “%1\$s” to your library"),
         R.string.msg_029 to ("无法添加到资料库" to "Could not add to your library"),

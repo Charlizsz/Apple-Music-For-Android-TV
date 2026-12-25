@@ -103,6 +103,15 @@ fun DevMenuScreen(
             Box(Modifier.returnToTabOnUp(if (state.hasMUT) onReturnToTab else null)) {
                 SettingsSection(tr(R.string.msg_186)) { LauncherIconSettings() }
             }
+            key("lyricsDiagnostics") {
+                var showProbe by remember { mutableStateOf(false) }
+                SettingsSection("AMATV") {
+                    ActionSettingRow(tx("歌词诊断", "Lyrics diagnostics"),
+                        tx("检查当前歌曲的 Apple 中文译文和读音。仅连接 Apple，不显示歌词或令牌。",
+                           "Check the current song directly with Apple. No lyric text or tokens are shown.")) { showProbe = true }
+                }
+                if (showProbe) LyricProbeDialog(playerVm) { showProbe = false }
+            }
             LanguageSettingsSection()
             AppearanceSettingsSection()
             SettingsSection(tr(R.string.playback_section)) {
@@ -127,6 +136,15 @@ fun DevMenuScreen(
                 SettingDivider()
                 Stepper(tr(R.string.msg_200), lyricsScaleLabel(pstate.lyricsScale), tr(R.string.msg_201),
                     { playerVm.stepLyricsScale(-1) }, { playerVm.stepLyricsScale(1) })
+                SettingDivider()
+                val languages = listOf("" to tr(R.string.lyric_off), "zh-CN" to "简体中文", "zh-TW" to "繁體中文",
+                    "en" to "English", "ja" to "日本語", "ko" to "한국어", "es" to "Español", "fr" to "Français")
+                val selected = languages.indexOfFirst { it.first == pstate.translationTarget }.coerceAtLeast(0)
+                Stepper(tr(R.string.lyric_translation), languages[selected].second, tr(R.string.lyric_privacy),
+                    { playerVm.changeTranslation(languages[(selected + languages.size - 1) % languages.size].first) },
+                    { playerVm.changeTranslation(languages[(selected + 1) % languages.size].first) })
+                SettingDivider()
+                Toggle(tr(R.string.lyric_reading), pstate.showReadings, tr(R.string.lyric_local)) { playerVm.toggleReadings() }
                 SettingDivider()
                 Toggle(tr(R.string.msg_202), pstate.motionArtworkEnabled, tr(R.string.msg_203)) { playerVm.toggleMotionArtwork() }
                 SettingDivider()
@@ -582,5 +600,76 @@ internal fun AppearanceSettingsSection() {
             tx("选择应用界面的显示模式", "Choose the app appearance"),
             { com.applemusicktv.ui.theme.AppPalette.setDark(ctx, !com.applemusicktv.ui.theme.AppPalette.isDark) },
             { com.applemusicktv.ui.theme.AppPalette.setDark(ctx, !com.applemusicktv.ui.theme.AppPalette.isDark) })
+    }
+}
+
+@Composable
+private fun LyricProbeDialog(vm: PlayerViewModel, dismiss: () -> Unit) {
+    fun currentId(s: com.applemusicktv.ui.viewmodel.PlayerState) =
+        s.currentSong?.takeUnless { it.isMusicVideo || s.isLiveRadio || s.stationLaunch != null }?.id
+    val id by remember(vm) { vm.state.map(::currentId).distinctUntilChanged() }
+        .collectAsStateWithLifecycle(currentId(vm.state.value))
+    val selected = remember { id }
+    val origin = remember { selected?.let(vm::translationOrigin) ?: "—" }
+    var report by remember { mutableStateOf("正在读取歌曲信息…") }
+    var running by remember { mutableStateOf(true) }
+    LaunchedEffect(id) {
+        when {
+            id != selected -> report = "歌曲已切换，请关闭后重新进入。"
+            selected == null -> report = "请先播放一首普通歌曲，暂停后再进入诊断。"
+            else -> try {
+                vm.probeLyrics(selected) { report = it }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                report = "检查失败，请确认网络和 Apple Music 授权。"
+            }
+        }
+        running = false
+    }
+    androidx.compose.ui.window.Dialog(onDismissRequest = dismiss,
+        properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false)) {
+        val focus = remember { FocusRequester() }
+        val muted = Color(0xFFB9C2D2)
+        val accent = Color(0xFF86E1CA)
+        Column(Modifier.fillMaxWidth(.90f).clip(RoundedCornerShape(18.dp))
+            .background(Color(0xFF191D26)).padding(horizontal = 24.dp, vertical = 16.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("Apple Music  ·  歌词诊断", color = Color.White, fontSize = 20.sp,
+                    fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+                Text(if (running) "正在直连 Apple…" else "检查结束", color = accent, fontSize = 13.sp)
+            }
+            Text("播放页翻译来源   $origin     /     本次诊断只向 Apple 请求歌词", color = muted, fontSize = 13.sp)
+            Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState())) {
+                val header = "请求|状态|扩展 / 文档|原文|中文|匹配率|候选|读音"
+                (listOf(header) + report.lines()).forEachIndexed { index, row ->
+                    val cells = row.split('|')
+                    Row(Modifier.fillMaxWidth().background(if (index % 2 == 0) Color(0xFF252B37) else Color.Transparent)
+                        .padding(horizontal = 10.dp, vertical = 4.dp)) {
+                        cells.forEachIndexed { col, cell ->
+                            val weight = when {
+                                cells.size == 2 && col == 1 -> 7f
+                                col == 0 || col == 5 -> 1.55f
+                                col == 2 -> 1.35f
+                                else -> 1f
+                            }
+                            Text(cell, modifier = Modifier.weight(weight), fontSize = 13.sp, lineHeight = 16.sp,
+                                color = when {
+                                    index == 0 -> muted
+                                    col == 5 && !cell.startsWith("0 ") -> accent
+                                    else -> Color.White
+                                })
+                        }
+                    }
+                }
+            }
+            Text("扩展 = 多语言字段，同时 = 扩展 + 中文。匹配按行 ID 计算。候选仅代表中文版本有差异，未确认是译文。",
+                color = muted, fontSize = 12.sp, lineHeight = 16.sp)
+            Box(Modifier.align(Alignment.End).focusRequester(focus)) {
+                ActionBtn(if (running) "取消并关闭" else "关闭", Color(0xFFB63050), onClick = dismiss)
+            }
+            LaunchedEffect(Unit) { focus.requestFocus() }
+        }
     }
 }

@@ -19,7 +19,7 @@ internal data class RecoveredCatalogSong(val id: String, val artworkUrl: String?
 internal class CatalogSongRecovery(private val http: OkHttpClient) {
     suspend fun find(song: Song, storefront: String, bearer: String, mut: String): RecoveredCatalogSong? = withContext(Dispatchers.IO) {
         if (bearer.isBlank() || mut.isBlank() || song.isMusicVideo) return@withContext null
-        val sf = storefront.trim().lowercase(Locale.ROOT).takeIf { it.matches(Regex("[a-z]{2}")) } ?: "cn"
+        val sf = storefront.trim().lowercase(Locale.ROOT).takeIf { it.matches(Regex("[a-z]{2}")) } ?: "us"
         val headers = mapOf("Authorization" to "Bearer $bearer", "Music-User-Token" to mut,
             "Origin" to "https://music.apple.com")
         suspend fun get(url: okhttp3.HttpUrl): JSONObject? {

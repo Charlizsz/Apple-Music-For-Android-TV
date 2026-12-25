@@ -330,4 +330,11 @@
     <string name="phone_setup_starting">"正在启动手机配置服务…"</string>
     <string name="phone_network_waiting">"正在获取局域网地址…"</string>
     <string name="fluid_quality_high">高画质</string>
+    <string name="lyric_translation">歌词翻译</string>
+    <string name="lyric_privacy">开启后会将歌词发送到已配置的代理或 Google 翻译。</string>
+    <string name="lyric_reading">罗马音与日语注音</string>
+    <string name="lyric_local">在本机生成读音，含日语汉字读音。</string>
+    <string name="lyric_off">关闭</string>
+    <string name="lyric_unavailable">暂时无法翻译歌词</string>
+    <string name="restricted_song" formatted="false">"《%1$s》受 Apple Music 露骨内容限制，已保留原版，未切换"</string>
 </resources>

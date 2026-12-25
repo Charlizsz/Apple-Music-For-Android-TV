@@ -2,6 +2,7 @@ package com.applemusicktv.ui.screens
 
 import com.applemusicktv.i18n.tr
 import com.applemusicktv.ui.components.menuInitialFocus
+import com.applemusicktv.ui.components.ArtistPortraitCard
 import com.applemusicktv.R
 
 import com.applemusicktv.ui.components.focusedArtworkBorder
@@ -246,25 +247,8 @@ fun SearchScreen(playerVm: PlayerViewModel, onAlbumClick: (String) -> Unit = {},
                                 }
                                 results.artists.firstOrNull()?.let { artist ->
                                     item(key = "top-ar-${artist.id}") {
-                                        Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.width(150.dp)) {
-                                            Surface(
-                                                onClick = { onArtistClick(artist.id) },
-                                                shape = ClickableSurfaceDefaults.shape(RoundedCornerShape(50)),
-                                                colors = ClickableSurfaceDefaults.colors(containerColor = com.applemusicktv.ui.theme.AppPalette.adaptive(Color(0xFFE8E8ED), Color(0xFF38383D)), focusedContainerColor = com.applemusicktv.ui.theme.AppPalette.adaptive(Color(0xFFDCDCE1), Color(0xFF414146))),
-                                                scale = ClickableSurfaceDefaults.scale(focusedScale = 1.06f),
-                                                modifier = Modifier.size(120.dp),
-                                            ) {
-                                                Box(Modifier.fillMaxSize().focusedArtworkBorder(RoundedCornerShape(50))) {
-                                                    if (artist.artworkUrl != null) AsyncImage(
-                                                        model = artist.artworkUrl.replace("{w}", "240").replace("{h}", "240").replace("{f}", "jpg"),
-                                                        contentDescription = artist.name, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize(),
-                                                    )
-                                                }
-                                            }
-                                            Spacer(Modifier.height(6.dp))
-                                            Text(artist.name, fontSize = 12.sp, color = com.applemusicktv.ui.theme.AppPalette.primary, maxLines = 1)
-                                            Text(tr(R.string.msg_071), fontSize = 10.sp, color = com.applemusicktv.ui.theme.AppPalette.adaptive(Color(0xFF6E6E73), Color(0xFFB1B1B8)))
-                                        }
+                                        ArtistPortraitCard(artist.name, artist.artworkUrl, 150.dp, 120.dp,
+                                            subtitle = tr(R.string.msg_071)) { onArtistClick(artist.id) }
                                     }
                                 }
                                 items(results.albums.take(2), key = { "top-al-${it.id}" }) { album ->
@@ -300,30 +284,8 @@ fun SearchScreen(playerVm: PlayerViewModel, onAlbumClick: (String) -> Unit = {},
                                 Text(tr(R.string.msg_071), fontSize = 16.sp, fontWeight = FontWeight.SemiBold, color = com.applemusicktv.ui.theme.AppPalette.primary, modifier = Modifier.padding(start = pageHorizontalInset, end = pageHorizontalInset, bottom = 10.dp))
                                 LazyRow(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(16.dp), contentPadding = PaddingValues(horizontal = pageHorizontalInset, vertical = 12.dp)) {
                                     items(results.artists, key = { it.id }) { artist ->
-                                        Column(
-                                            horizontalAlignment = Alignment.CenterHorizontally,
-                                            modifier = Modifier.width(96.dp),
-                                        ) {
-                                            Surface(
-                                                onClick = { onArtistClick(artist.id) },
-                                                shape = ClickableSurfaceDefaults.shape(RoundedCornerShape(50)),
-                                                colors = ClickableSurfaceDefaults.colors(containerColor = com.applemusicktv.ui.theme.AppPalette.adaptive(Color(0xFFE8E8ED), Color(0xFF38383D)), focusedContainerColor = com.applemusicktv.ui.theme.AppPalette.adaptive(Color(0xFFDCDCE1), Color(0xFF414146))),
-                                                scale = ClickableSurfaceDefaults.scale(focusedScale = 1.08f),
-                                                modifier = Modifier.size(80.dp),
-                                            ) {
-                                                Box(Modifier.fillMaxSize().focusedArtworkBorder(RoundedCornerShape(50))) {
-                                                    if (artist.artworkUrl != null) {
-                                                        coil.compose.AsyncImage(
-                                                            model = artist.artworkUrl.replace("{w}", "160").replace("{h}", "160").replace("{f}", "jpg"),
-                                                            contentDescription = artist.name,
-                                                            contentScale = androidx.compose.ui.layout.ContentScale.Crop,
-                                                            modifier = Modifier.fillMaxSize(),
-                                                        )
-                                                    }
-                                                }
-                                            }
-                                            Spacer(Modifier.height(6.dp))
-                                            Text(artist.name, fontSize = 11.sp, color = com.applemusicktv.ui.theme.AppPalette.primary, maxLines = 1, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
+                                        ArtistPortraitCard(artist.name, artist.artworkUrl, 96.dp, 80.dp) {
+                                            onArtistClick(artist.id)
                                         }
                                     }
                                 }

@@ -67,3 +67,10 @@ internal class PlaybackStateWriter(
     internal suspend fun awaitSaved(sequence: Long) { saved.first { it >= sequence } }
     fun close() { requests.close() }
 }
+
+/** The live track can change independently of the station that should be reopened. */
+internal fun playbackBookmark(song: Song, queue: List<Song>, index: Int, position: Long,
+                              full: Boolean, station: Song?): PlaybackBookmark =
+    if (station != null && !song.id.startsWith("radio:"))
+        PlaybackBookmark(station, listOf(station), 0, 0L, true)
+    else PlaybackBookmark(song, queue, index, position.coerceAtLeast(0L), full)

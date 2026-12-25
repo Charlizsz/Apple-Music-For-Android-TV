@@ -31,7 +31,7 @@ android {
     compileSdk = 35
 
     defaultConfig {
-        applicationId = "com.applemusic.lavande"
+        applicationId = "com.applemusic.lavande.amatvtest"
         minSdk = 23
         targetSdk = 35
         versionCode = releaseVersion.getProperty("versionCode").toInt()
@@ -48,6 +48,9 @@ android {
     }
 
     buildTypes {
+        getByName("debug") {
+            versionNameSuffix = "-debug"
+        }
         getByName("release") {
             isDebuggable = false
             isMinifyEnabled = true
@@ -87,6 +90,7 @@ android {
     }
     packaging { resources.excludes += "META-INF/versions/9/OSGI-INF/MANIFEST.MF" }
     packaging {
+        resources.merges += setOf("META-INF/NOTICE.md", "META-INF/LICENSE.md", "META-INF/CONTRIBUTORS.md")
         resources.excludes += setOf(
             "org/bouncycastle/pqc/crypto/picnic/lowmcL1.bin.properties",
             "org/bouncycastle/pqc/crypto/picnic/lowmcL3.bin.properties",
@@ -97,6 +101,7 @@ android {
 }
 
 dependencies {
+    implementation("com.atilika.kuromoji:kuromoji-ipadic:0.9.0")
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.robolectric:robolectric:4.14")
     testImplementation("androidx.compose.ui:ui-test-junit4:1.10.3")
